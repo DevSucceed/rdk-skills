@@ -1,0 +1,10 @@
+{
+  "name": "@devsucceed/rdk-skills",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DevSucceed dedicated RDK Skills repository (dev-* skills, evals & PII/secret check)",
+  "scripts": {
+    "check": "node scripts/check-skills.mjs"
+  }
+}

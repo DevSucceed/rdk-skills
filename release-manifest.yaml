@@ -1,0 +1,5 @@
+# 对外释放至 D-Robotics 公共仓白名单（仅双 Owner 终审放行）
+version: 1
+release_targets:
+  public_org: D-Robotics
+approved_skills: []

@@ -1,0 +1,11 @@
+# DevSucceed/rdk-skills CODEOWNERS（团队内部同频同权 · 极简守门）
+# 团队成员统一 Write 权限，靠 main 分支保护 + PII/密钥硬防火墙 + 非作者审核把关质量。
+
+# 对外释放清单与治理配置 -> 双 Owner 终审
+/release-manifest.yaml     @xuguosheng110 @maxma615
+/.github/                  @xuguosheng110 @maxma615
+
+# 全部 Skills、评测集与检查脚本 -> 技术守门人（非作者二轮校验）
+/skills/                   @maxma615 @Dasoncai
+/evals/                    @maxma615 @Dasoncai
+/scripts/                  @maxma615 @Dasoncai
