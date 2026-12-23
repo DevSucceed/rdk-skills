@@ -1,19 +1,24 @@
 name: RDK Skills Pages
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * *'
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: rdk-skills-pages
+  group: ${{ github.event_name == 'pull_request' && format('rdk-skills-pr-{0}', github.run_id) || github.ref == 'refs/heads/main' && 'rdk-skills-pages' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills'
+  verify:
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills')
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -32,9 +37,73 @@ jobs:
           export HOME="$(mktemp -d)"
           test ! -e dist
           node scripts/check-skills.mjs
-          node --test portal/test.mjs
+          node --test
           python3 -I portal/test_install.py
           node portal/build.mjs
+          test "$(ls -A dist)" = "$(printf 'catalog.json\nindex.html')"
+          sha256sum dist/*
+      - name: Test browser on project path
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          mkdir -p "$HOME/site/rdk-skills"
+          cp dist/* "$HOME/site/rdk-skills/"
+          python3 -m http.server 8961 --bind 127.0.0.1 --directory "$HOME/site" &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 5 --retry-connrefused -fsS -o /dev/null http://127.0.0.1:8961/rdk-skills/
+          node portal/browser.mjs 'http://127.0.0.1:8961/rdk-skills/#catalog'
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Append verified assets
+        run: node portal/release.mjs sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  build:
+    needs: [verify, release]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills' &&
+      needs.verify.result == 'success' &&
+      ((github.event_name == 'schedule' && needs.release.result == 'skipped') ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.release.result == 'success'))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Read the release snapshot
+        run: node portal/release.mjs stats > "$RUNNER_TEMP/assets.json"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build the static snapshot
+        run: |
+          set -euo pipefail
+          test ! -e dist
+          node portal/build.mjs "$RUNNER_TEMP/assets.json"
           test "$(ls -A dist)" = "$(printf 'catalog.json\nindex.html')"
           sha256sum dist/*
       - name: Test browser on project path
@@ -53,7 +122,7 @@ jobs:
         with:
           path: dist
   deploy:
-    if: github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills'
+    if: "!cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills'"
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

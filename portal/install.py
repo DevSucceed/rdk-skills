@@ -1,25 +1,33 @@
 import hashlib, os, re, sys, urllib.request
-from pathlib import Path
+from urllib.parse import urlsplit
 
-# 只读取固定提交的 Markdown。不会运行下载内容。
+# 只读取公开 Release 或固定提交的 Markdown。不会运行下载内容。
 revision, folders, items = INPUT
 flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 os.umask(0o077)
 if not re.fullmatch("[0-9a-f]{40}", revision):
     sys.exit("版本无效")
-if folders not in ([".agents", "skills"], [".claude", "skills"], [".cursor", "skills"], [".gemini", "config", "skills"]):
+if folders not in ([".agents", "skills"], [".claude", "skills"], [".cursor", "skills"], [".dsh", "skills"], [".gemini", "config", "skills"]):
     sys.exit("工具目录无效")
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        raise ValueError("拒绝重定向")
-opener = urllib.request.build_opener(NoRedirect())
+class AssetRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        dst = urlsplit(newurl)
+        if (not req.full_url.startswith(release) or dst.scheme != "https"
+            or dst.netloc not in ("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+            or dst.fragment or "\\" in newurl):
+            raise ValueError("拒绝重定向")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+release = "https://github.com/DevSucceed/rdk-skills/releases/download/skills-downloads/"
+opener = urllib.request.build_opener(AssetRedirect())
 sources = {}
-for name, path, digest in items:
-    if (not re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name) or len(name)>64 or name in sources
+for name, path, digest, source in items:
+    if (source not in ('release','raw') or not re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name) or len(name)>64 or name in sources
         or not re.fullmatch(r"skills/(?:[A-Za-z0-9_-]+/)+SKILL\.md", path)
         or path.split("/")[-2] != name or not re.fullmatch("[0-9a-f]{64}",digest)):
         sys.exit("来源参数无效")
     url = "https://raw.githubusercontent.com/DevSucceed/rdk-skills/" + revision + "/" + path
+    if source == "release":
+        url = release + name + "--" + digest[:8] + ".SKILL.md"
     with opener.open(url,timeout=25) as response:
         data = response.read(1048577)
         if response.status != 200 or len(data)>1048576 or hashlib.sha256(data).hexdigest()!=digest:

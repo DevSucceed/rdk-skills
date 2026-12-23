@@ -66,7 +66,8 @@ test('CSP exact bytes, escaped document and no dynamic HTML or remote assets',t=
  build(dir,rev,out)
  const html=read(path.join(out,'index.html'))
  assert.equal(html.match(/<\/script>/gi).length,1)
- assert(!/innerHTML|\beval\(|new Function\(|\son\w+\s*=|<script\s+src|<link[^>]+https?:|@import/.test(html))
+ assert(html.includes("connect-src 'none'"))
+ assert(!/outerHTML|innerHTML|\beval\(|new Function\(|\son\w+\s*=|<script\s+src|<link[^>]+https?:|@import/.test(html))
  for(const tag of ['script','style']){
   const text=html.split('<'+tag+'>')[1].split('</'+tag+'>')[0]
   assert(html.includes(tag+"-src 'sha256-"+hash(text,'base64')+"'"))

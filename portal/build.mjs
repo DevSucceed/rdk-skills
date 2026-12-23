@@ -1,3 +1,4 @@
+import {catalogFor} from './assets.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -22,8 +23,8 @@ export function check(text){
  for(const [rule,re] of rules)if(re.test(text.normalize('NFKC')))fail(rule)
 }
 const profiles={
- 'dev-progress-tracker':['进度追踪','项目协作','周报,人时,进展,待办','请按我提供的笔记整理本周成果、风险和下一步。先给草稿，不要写入或发送。'],
- 'dev-rdk-router':['RDK 问题分流','开发排障','设备排障,Model Zoo,RDK 文档','RDK 相机预览正常，推理没有显示结果。请先列出待补信息和判断依据，不访问设备。']
+ 'dev-progress-tracker':['项目进度追踪','运营协作','周报,人时,进展,待办','请按我提供的笔记整理本周成果、风险和下一步。先给草稿，不要写入或发送。'],
+ 'dev-rdk-router':['RDK 问题分流','研发排障','设备排障,Model Zoo,RDK 文档','RDK 相机预览正常，推理没有显示结果。请先列出待补信息和判断依据，不访问设备。']
 }
 function front(text){
  const hit=/^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text.replace(/^\ufeff/,'').replaceAll('\r\n','\n'))
@@ -73,6 +74,7 @@ export function collect(dir){
    const f=path.join(folder,e.name)
    if(e.isDirectory()){if(e.name!=='_template')walk(f);continue}
    if(e.name!=='SKILL.md')continue
+   if(!e.isFile())fail('非普通文件')
    const file=path.relative(dir,f).split(path.sep).join('/')
    const raw=fs.readFileSync(f)
    const text=raw.toString('utf8')
@@ -81,7 +83,7 @@ export function collect(dir){
    const meta=front(text), name=meta.name
    if(path.basename(folder)!==name||names.has(name))fail('重名或目录不一致')
    names.add(name)
-   const [title,flow,words,prompt]=profiles[name]||[name,'通用任务',name,'请解释这项能力的适用场景、前提条件与操作步骤，先不要执行。']
+   const [title,flow,words,prompt]=Object.hasOwn(profiles,name)?profiles[name]:[name,'通用任务',name,'请解释这项能力的适用场景、前提条件与操作步骤，先不要执行。']
    const tags=list(meta.triggers||meta.keywords||words)
    const platform=list(meta.platforms||meta.platform||meta.boards)
    items.push({name,title:meta.title||title,description:meta.description,category:meta.category||file.split('/')[1],platform:platform.length?platform:['未限定'],flow:meta.workflow||flow,tags,prompt,baseline:meta.always_link==='true',file,sha:hash(raw),text})
@@ -94,13 +96,13 @@ export function collect(dir){
  return items
 }
 const safe=v=>JSON.stringify(v).replaceAll('<','\\u003c').replaceAll('>','\\u003e').replaceAll('&','\\u0026')
-export function build(dir,rev,output){
+export function build(dir,rev,output,assets=[]){
  if(!/^[0-9a-f]{40}$/.test(rev))fail('版本')
- const data={rev,generated:new Date().toISOString(),items:collect(dir)}
+ const data={rev,generated:new Date().toISOString(),...catalogFor(collect(dir),rev,assets)}
  const css=read(path.join(here,'style.css')).trim()
  const script="'use strict';\nconst catalog="+safe(data)+", installer="+safe(read(path.join(here,'install.py')))+";\n"+read(path.join(here,'app.js'))
- const csp="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'sha256-"+hash(css,'base64')+"'; script-src 'sha256-"+hash(script,'base64')+"'"
- const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+csp+'"><link rel="icon" href="data:,"><title>DevSucceed · RDK Skills 能力目录</title><style>'+css+'</style></head><body><script>'+script+'</script></body></html>'
+ const csp="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'sha256-"+hash(css,'base64')+"'; script-src 'sha256-"+hash(script,'base64')+"'"
+ const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="'+csp+'"><link rel="icon" href="data:,"><title>D-Robotics · DevSucceed Skills 能力广场</title><style>'+css+'</style></head><body><script>'+script+'</script></body></html>'
  fs.mkdirSync(output,{recursive:true})
  fs.writeFileSync(path.join(output,'catalog.json'),JSON.stringify(data,null,2)+'\n')
  fs.writeFileSync(path.join(output,'index.html'),html)
@@ -109,6 +111,7 @@ export function build(dir,rev,output){
 if(process.argv[1]&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   const rev=git('rev-parse','HEAD').trim()
-  console.log('已构建',build(root,rev,path.join(root,'dist')).items.length,'项')
+  const stats=process.argv[2]?JSON.parse(read(process.argv[2])):[]
+  console.log('已构建',build(root,rev,path.join(root,'dist'),stats).items.length,'项')
  }catch(e){console.error(e.message.startsWith('拒绝构建')?e.message:'构建失败，检查仓库与文件');process.exitCode=1}
 }
