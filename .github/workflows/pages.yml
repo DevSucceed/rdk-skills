@@ -1,0 +1,69 @@
+name: RDK Skills Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rdk-skills-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check, test and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          test ! -e dist
+          node scripts/check-skills.mjs
+          node --test portal/test.mjs
+          python3 -I portal/test_install.py
+          node portal/build.mjs
+          test "$(ls -A dist)" = "$(printf 'catalog.json\nindex.html')"
+          sha256sum dist/*
+      - name: Test browser on project path
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          mkdir -p "$HOME/site/rdk-skills"
+          cp dist/* "$HOME/site/rdk-skills/"
+          python3 -m http.server 8961 --bind 127.0.0.1 --directory "$HOME/site" &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 5 --retry-connrefused -fsS -o /dev/null http://127.0.0.1:8961/rdk-skills/
+          node portal/browser.mjs 'http://127.0.0.1:8961/rdk-skills/#catalog'
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'DevSucceed/rdk-skills'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publication.outputs.page_url }}
+    steps:
+      - id: publication
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
