@@ -1,6 +1,9 @@
 ---
 name: dev-example-skill
 description: "Use when 处理某类明确 RDK 场景（附中文触发词 1、触发词 2）；不适用于 XXX 场景。注：DevSucceed 团队所有自研、过程创建及自动闭环落地的 Skill 均须以 dev- 为前缀防冲突。"
+# 作者默认取文件创建以来首位真实提交者。可取消下一行注释，改用自己的公开中文名或花名。
+# author: "小林 (@lin-dev)"
+# 不填邮箱、域名、团队或机器名。owner 只表示维护方。
 owner: "@DevSucceed"
 scope: l2-internal
 always_link: false

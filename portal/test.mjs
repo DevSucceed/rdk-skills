@@ -11,7 +11,7 @@ import {collect,build,check} from './build.mjs'
 const root=fs.realpathSync(fileURLToPath(new URL('..',import.meta.url)))
 const read=p=>fs.readFileSync(p,'utf8')
 const rev='a'.repeat(40)
-const sample=(name,desc='测试说明')=>'---\nname: '+name+'\ndescription: '+desc+'\nalways_link: false\n---\n# 引导\n正文\n'
+const sample=(name,desc='测试说明')=>'---\nname: '+name+'\ndescription: '+desc+'\nauthor: Ada\nalways_link: false\n---\n# 引导\n正文\n'
 const tmp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'样例 空格-'))
 const hash=(v,format='hex')=>createHash('sha256').update(v).digest(format)
 function add(dir,name,text=sample(name),category='demo'){
@@ -84,6 +84,7 @@ test('project URL path and symlink to checker and builder',t=>{
  const copy=path.join(dir,'另一个 目录')
  fs.mkdirSync(path.join(copy,'scripts'),{recursive:true})
  fs.copyFileSync(path.join(root,'scripts/check-skills.mjs'),path.join(copy,'scripts/check-skills.mjs'))
+ fs.copyFileSync(path.join(root,'scripts/authors.mjs'),path.join(copy,'scripts/authors.mjs'))
  add(copy,'dev-simple')
  execFileSync(process.execPath,[path.join(copy,'scripts/check-skills.mjs')],{cwd:copy,env:{PATH:process.env.PATH,HOME:dir},stdio:'pipe'})
 })

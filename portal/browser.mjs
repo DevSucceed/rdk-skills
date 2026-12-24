@@ -3,7 +3,7 @@ import {mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 const out=process.argv[3],site=process.argv[2],profile=mkdtempSync(tmpdir()+'/test-')
-const proc=spawn(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome',['--headless=new','--remote-debugging-pipe','--disable-sync','--disable-extensions','--disable-background-networking','--no-first-run','--use-mock-keychain','--no-default-browser-check','--disable-component-update','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']})
+const proc=spawn(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'google-chrome',['--headless=new','--remote-debugging-pipe','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--disable-sync','--disable-extensions','--disable-background-networking','--no-first-run','--use-mock-keychain','--no-default-browser-check','--disable-component-update','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']})
 let id=0,sid,buf='',network=[],errors=0
 const pending=new Map()
 const send=(method,params={})=>new Promise((ok,err)=>{
@@ -58,6 +58,23 @@ await at('document.querySelector(".stat:last-child b").textContent===String(cata
 await at('(()=>{const f=markdown("<img src=x onerror=alert(1)>");return !f.querySelector("img")&&f.textContent.includes("<img")})()')
 await at('document.documentElement.scrollWidth<=innerWidth')
 await snapshot('01-desktop')
+await send('Browser.grantPermissions',{permissions:['clipboardReadWrite','clipboardSanitizedWrite'],origin:url.origin})
+for(const [i,x] of data.items.entries()){
+ const card='document.querySelectorAll(".card")['+i+']'
+ const info=await evaluate(card+'.querySelector(".credit").textContent')
+ assert(info.includes(x.updated||'暂无记录'))
+ for(const a of x.authors){
+  assert(info.includes(a.name))
+  if(a.handle)assert((await evaluate(card+'.querySelector(".credit").querySelector("a").rel'))==='noopener noreferrer')
+ }
+}
+for(const a of data.items.flatMap(x=>[...x.authors,...x.contributors,...x.maintainers])){
+ for(const term of [a.name,...(a.handle?['@'+a.handle]:[])]){
+  await type(term.slice(0,6).toUpperCase())
+  await at('visible.length>0&&visible.every(x=>[...x.authors,...x.contributors,...x.maintainers].some(a=>[a.name,"@"+a.handle].join(" ").toLowerCase().includes(search.value.toLowerCase()))||JSON.stringify(x).toLowerCase().includes(search.value.toLowerCase()))')
+ }
+}
+await type('')
 await type('no-skill-matches-888')
 await at('!!document.querySelector(".empty")')
 await click('.empty button')
@@ -84,7 +101,7 @@ await click('.filters .choice')
 await click('.batch .reset')
 await evaluate('document.querySelector(".top .outline").focus()')
 await click('.top .outline')
-await at('modal.open&&modal.textContent.includes("Pull Request")')
+await at('modal.open&&["Pull Request","作者","owner","邮箱"].every(term=>modal.textContent.includes(term))')
 await key('Escape')
 await at('!modal.open&&document.activeElement===document.querySelector(".top .outline")')
 await click('.card .name')
@@ -93,6 +110,21 @@ await key('Escape')
 await click('.card:nth-child('+(second+1)+') .actions .textlink')
 await at('modal.open&&modal.querySelector(".raw pre").textContent===items['+second+'].text')
 await snapshot('02-detail')
+const drawer=await evaluate('modal.querySelector(".credit").textContent')
+const detail=data.items[second]
+assert(drawer.includes('作者')&&drawer.includes(detail.authors[0].name))
+assert.equal(drawer.includes('维护方'),detail.maintainers.length>0)
+assert.equal(drawer.includes('其他贡献者'),detail.contributors.length>0)
+for(const {name,handle} of [...detail.authors,...detail.contributors,...detail.maintainers]){
+ assert(drawer.includes(name))
+ if(handle)assert(!drawer.includes(name+'@'+name))
+}
+await at('[...modal.querySelectorAll(".credit a")].every(a=>a.href==="https://github.com/"+a.textContent.slice(1)&&a.rel==="noopener noreferrer")')
+await click('dialog .validate')
+await at('modal.querySelector(".verify output").textContent.includes("已复制")')
+const phrase=await evaluate('navigator.clipboard.readText()')
+assert(phrase.includes(data.items[second].sha)&&phrase.includes('只读')&&phrase.includes(data.items[second].name))
+console.log('PASS credit, author and handle filtering, exact SHA prompt copied')
 await click('.guide summary')
 await at('!!modal.querySelector(".guide[open] .markdown")')
 await key('Escape')
@@ -110,29 +142,49 @@ await at('modal.open&&modal.querySelectorAll(".names .pill").length===catalog.it
 await send('Browser.grantPermissions',{permissions:['clipboardReadWrite','clipboardSanitizedWrite'],origin:url.origin})
 const tools=['Codex','Claude Code','Antigravity','Cursor','DeepSeek Harness']
 const dirs=['.agents/skills','.claude/skills','.gemini/config/skills','.cursor/skills','.dsh/skills']
-async function checkTool(i,list,kind){
+async function checkTool(i,list,kind,mode="first"){
  const text=await evaluate('modal.querySelector("textarea").value')
- const expected=[data.rev,dirs[i].split('/'),list.map(x=>[x.name,x.file,x.sha,x.source])]
+ const expected=[data.rev,dirs[i].split('/'),list.map(x=>[x.name,x.file,x.sha,x.source]),mode]
  assert(text.includes('= '+JSON.stringify(expected)),kind+' payload')
  assert((await evaluate('modal.querySelector(".where").textContent')).includes('~/'+dirs[i]+'/<技能名>/SKILL.md'))
  for(const selector of ['dialog .picks [aria-pressed=true]','.toolrow [aria-pressed=true]','.batch .primary']){
   assert((await evaluate('document.querySelector('+JSON.stringify(selector)+').textContent')).endsWith(tools[i]))
  }
  await at('chosen.size===catalog.items.length')
- if(out)writeFileSync(out+'/'+kind+i+'.sh',text)
+ assert(text.includes('allowed = '+JSON.stringify([dirs[i].split('/'),list.map(x=>[x.name,x.file])])))
+ assert.equal(await evaluate('modal.querySelector(".mode[aria-pressed=true]").textContent.includes("安全升级")'),mode==="upgrade")
  const copied=await evaluate('modal.querySelector(".feedback").textContent.includes("已复制")')
  if(copied)assert.equal(await evaluate('navigator.clipboard.readText()'),text)
  else await at('modal.querySelector("textarea").selectionEnd===modal.querySelector("textarea").value.length')
- console.log(tools[i],kind,dirs[i],copied?'clipboard exact':'manual selection')
+ console.log(tools[i],kind,mode,dirs[i],copied?'clipboard exact':'manual selection')
 }
 for(let i=0;i<5;i++){
  await click('dialog .picks button:nth-child('+(i+1)+')')
  await click('dialog .primary')
  await wait(180)
  await checkTool(i,data.items,'batch')
+ await click('dialog .mode:last-child')
+ await click('dialog .primary')
+ await checkTool(i,data.items,'batch','upgrade')
+ if(i<4)await click('dialog .mode:first-child')
 }
 await at('modal.getBoundingClientRect().bottom<bar.getBoundingClientRect().top')
 await snapshot('03-install')
+await click('.timers summary')
+await at('[...modal.querySelectorAll(".timers input")].every(n=>!n.checked)&&!modal.querySelector(".timers textarea").value')
+await click('.timers input')
+for(let i=1;i<=2;i++){
+ await click('.systems button:nth-child('+i+')')
+ await click('.timers .copybox button')
+ const cmd=await evaluate('navigator.clipboard.readText()')
+ assert(cmd.includes(i===1?'darwin':'linux')&&cmd.includes(data.items[0].name)&&!cmd.includes(data.items[1].name))
+ await click('.timers .copybox:last-child button')
+ const off=await evaluate('navigator.clipboard.readText()')
+ assert(off.startsWith('python3 -I -c ')&&!off.includes('\n')&&off.includes('dsh'))
+}
+await click('dialog .picks button')
+await at('!modal.querySelector(".timers input").checked&&!modal.querySelector(".timers textarea").value')
+console.log('PASS scoped opt-in, both schedulers and single-line removal copied, reset on tool change')
 await key('Escape')
 for(let i=0;i<5;i++){
  await click('.toolrow .choice:nth-child('+(i+1)+')')
@@ -140,9 +192,16 @@ for(let i=0;i<5;i++){
  await click('.card:nth-child('+(first+1)+') .actions .primary')
  await wait(180)
  await checkTool(i,[data.items[first]],'single')
+ await click('dialog .mode:last-child')
+ await click('dialog .primary')
+ await checkTool(i,[data.items[first]],'single','upgrade')
  await key('Escape')
 }
 await evaluate('Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true})')
+await click('.card .name')
+await click('dialog .validate')
+await at('!modal.querySelector(".verify textarea").hidden&&modal.querySelector(".verify textarea").selectionEnd===modal.querySelector(".verify textarea").value.length')
+await key('Escape')
 await click('.actions .primary')
 await wait(250)
 await at('modal.querySelector(".feedback").textContent.includes("手动")&&modal.querySelector("textarea").selectionEnd===modal.querySelector("textarea").value.length')
@@ -172,9 +231,27 @@ for(const width of [390,320]){
  await click('.batch .primary')
  await click('dialog .choice:last-child')
  await bounds('install')
+ await click('.mode:last-child')
+ await click('.timers summary')
+ await click('.timers input')
+ await bounds('upgrade + timers')
  await key('Escape')
  await click('.batch .reset')
 }
+// Exercise a synthetic alias and contributor only after the final screenshot.
+await evaluate('items.push({...items[0],authors:[{name:"阿松",handle:"pine-38"}],contributors:[{name:"小夏",handle:"summer-07"}]})')
+for(const q of ['阿松','@PINE-38','小夏','@SUMMER-07']){
+ await type(q)
+ await at('visible.length===1&&visible[0]===items.at(-1)')
+}
+await click('.card .name')
+await at('modal.querySelector(".credit").textContent.includes("其他贡献者小夏@summer-07")')
+await at('[...modal.querySelectorAll(".credit a")].every(a=>a.href==="https://github.com/"+a.textContent.slice(1)&&a.rel==="noopener noreferrer")')
+await key('Escape')
+await evaluate('items.pop()')
+await type('')
+await cards()
+console.log('PASS isolated contributor and author alias search, safe profile links, unmodified screenshots')
 console.log('PASS catalog, empty, search, classification, workflow, selection, full source, focus, Escape, contribution, download targets, batch, 320/390px')
 console.log('HTTP(S) requests',network.length,'unexpected',network.filter(u=>u!==site.split('#')[0]).length,'console errors',errors)
 assert.equal(errors,0)
