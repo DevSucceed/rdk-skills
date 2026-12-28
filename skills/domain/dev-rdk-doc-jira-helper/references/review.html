@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-__SCRIPT_HASH__'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>RDK 文档问题复查 · MANUAL</title>
+<style>
+:root{--ink:#1b302e;--dim:#556963;--teal:#006e60;--mint:#e6f5ed;--line:#dbe4df;--paper:#fff;--sand:#f4f6f3;--amber:#905716;--muted:#f5f8f6}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--sand);font:15px/1.65 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button,select,input,textarea{border:1px solid #cedad4;background:#fff;border-radius:8px}
+button{padding:7px 14px;font-size:14px;font-weight:600;white-space:nowrap}
+button:hover,select:hover{border-color:var(--teal)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #75bba9;outline-offset:2px}
+a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
+h1,h2,h3,p,ul{margin:0}
+.wrap{width:min(1220px,94vw);margin:auto}
+.top{background:#fff;border-bottom:1px solid var(--line)}
+.top .wrap,.brand,.tools,.row,.intro,.pills,.related,.reviewHead,.answers,.navHead,.footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.top .wrap,.intro,.row,.navHead,.footer,.reviewHead{justify-content:space-between}
+.top .wrap{min-height:68px;padding:12px 0}
+.brand{gap:12px;font-weight:700;font-size:17px}
+.mark{background:#075e53;border-radius:9px;display:grid;place-items:center;height:34px;width:34px}
+.brand b{letter-spacing:1px;font-size:18px}
+.divider{height:18px;border-left:1px solid var(--line)}
+.small,.meta,.sub{font-size:13px;color:var(--dim)}
+.primary{background:var(--teal);color:white;border-color:var(--teal)}
+.primary:hover{background:#03584e}
+.intro{padding:24px 0 22px}
+h1{font-size:clamp(24px,2.3vw,31px);letter-spacing:-.02em;line-height:1.35;margin-bottom:7px}
+.meta{display:flex;gap:5px 18px;flex-wrap:wrap;overflow-wrap:anywhere}
+.tag{font-size:12px;line-height:1.5;font-weight:600;border-radius:6px;padding:4px 9px;background:#edf2ef;color:#445a55;display:inline-flex;align-items:center;gap:6px}
+.green{background:var(--mint);color:#006450}
+.gold{background:#fff1d9;color:#87510b}
+.red{background:#fbe8e3;color:#9e3519}
+.blue{background:#eaf0fc;color:#324f8b}
+.stat{width:225px}
+progress{display:block;width:100%;height:7px;margin-top:8px;background:#dce6e0;border:0;border-radius:12px;overflow:hidden;accent-color:var(--teal)}
+progress::-webkit-progress-bar{background:#dce6e0}
+progress::-webkit-progress-value{background:var(--teal)}
+main{display:grid;grid-template-columns:minmax(255px,28%) minmax(0,1fr);gap:20px;align-items:start;padding-bottom:28px}
+.rail{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+.panel,.draft,.notice{border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:0 2px 4px #1b302e03}
+.panel{padding:17px}
+.navHead{margin-bottom:14px}
+h3{font-size:16px;letter-spacing:.01em}
+.filters{display:flex;gap:6px;margin-bottom:12px}
+.filters input,.filters select{width:100%;padding:7px 9px;min-width:0;font-size:13px}
+.filters select{width:100px;flex-shrink:0}
+#nav{display:grid;gap:8px}
+.pick{display:block;width:100%;text-align:left;white-space:normal;border:1px solid transparent;padding:12px;background:var(--muted);line-height:1.55}
+.pick[aria-current=true]{border-color:#57a496;background:#edf8f3;box-shadow:inset 3px 0 var(--teal)}
+.pick .sub{font-weight:500;font-size:12px}
+.pick .label{font-size:14px;display:-webkit-box;overflow:hidden;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin:7px 0}
+.tip{padding:16px 5px;line-height:1.8}
+.tip strong{color:var(--ink);display:block;margin-bottom:4px}
+.notice{margin-top:10px;padding:16px;background:#fff9ed;border-color:#efddb6}
+.notice ul{margin:7px 0;padding-left:17px;overflow-wrap:anywhere}
+#drafts{min-width:0}
+.draft{overflow:hidden}
+.draft>header,.part,.decision{padding:20px 26px;overflow-wrap:anywhere}
+.draft>header{border-bottom:1px solid var(--line)}
+.no{font-family:Consolas,"SFMono-Regular",monospace;letter-spacing:.05em;font-size:13px;color:var(--teal);font-weight:700}
+h2{font-size:clamp(19px,1.75vw,24px);letter-spacing:-.01em;line-height:1.55;margin:12px 0 15px;overflow-wrap:anywhere}
+.pills{gap:8px 16px;font-size:13px}
+.pills b{font-weight:600;margin-left:6px}
+.part+.part{border-top:1px solid var(--line)}
+.part h3{margin-bottom:13px}
+.line{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:start}
+.line+.line{margin-top:13px}
+.line>strong{font-size:13px;color:var(--dim);padding-top:2px;letter-spacing:.04em}
+.line p{white-space:pre-wrap;overflow-wrap:anywhere}
+.location{font-family:Consolas,"SFMono-Regular",monospace;font-size:13px;background:#f3f7f5;border-radius:6px;padding:7px 10px;overflow-wrap:anywhere}
+.match,.finding{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap;margin-top:8px;font-size:14px}
+.match a{white-space:nowrap;font-weight:600}
+.finding{padding:10px 13px;border-radius:8px;background:var(--muted);line-height:1.7}
+.related{gap:6px 14px;font-size:13px;margin:8px 0}
+.decision{background:#f7faf8;border-top:1px solid var(--line)}
+.answers{gap:6px}
+.answers button{padding:5px 13px;font-size:13px}
+.answers button[aria-pressed=true]{background:#def1e8;color:#065849;border-color:#53a493}
+.answers button[data-value=edit][aria-pressed=true]{background:#fff1d7;color:#75460c;border-color:#c38331}
+.answers button[data-value=hold][aria-pressed=true]{background:#e6ebf3;color:#425372;border-color:#7189ac}
+textarea{margin-top:12px;display:block;padding:10px 12px;resize:vertical;width:100%;font-size:14px;line-height:1.6}
+.footer{padding-top:12px}
+.footer button{padding:4px 11px;font-size:13px}
+button:disabled{opacity:.42;cursor:default}
+.printOnly{display:none}
+[hidden]{display:none!important}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;font-size:14px;padding:9px 20px;border-radius:10px;z-index:5}
+#toast:empty{display:none}
+#empty{padding:32px;text-align:center}
+@media(max-width:840px){
+ main{grid-template-columns:minmax(0,1fr);gap:12px}.rail{position:static;max-height:none}.panel{padding:13px}
+ #nav{max-height:210px;overflow:auto}.intro{padding:17px 0}.stat{width:100%}.tip{padding:8px 4px}
+ .tip strong{display:inline;margin-right:5px}.draft>header,.part,.decision{padding:17px}.navHead{margin-bottom:8px}
+ .line{gap:5px;grid-template-columns:44px minmax(0,1fr)}.line>strong{font-size:13px}
+ .top .wrap{gap:14px}.tools{gap:6px}.tools button{font-size:13px;padding:6px 10px}
+}
+@media(max-width:500px){.tools{width:100%}.tools button{flex:1}.brand{font-size:15px}.answers{width:100%}.answers button{flex:1;padding:5px 6px}.pills{display:grid;gap:5px}.wrap{width:93vw}.tag{font-size:12px}.panel{padding:11px}.line{grid-template-columns:1fr}.footer{font-size:12px}}
+@media print{
+ body{background:white;font-size:11pt}.wrap{width:100%}.tools,.panel,.tip,.stat,.answers,.footer,textarea,#toast,#empty{display:none!important}
+ .rail{position:static;max-height:none;overflow:visible}main{display:block}.draft,.draft[hidden],.printOnly{display:block!important}
+ .draft{border:0;box-shadow:none;overflow:visible}.draft+.draft{break-before:page}.part,.draft>header,.decision{padding:12px 0;break-inside:avoid}
+ .printOnly{white-space:pre-wrap;overflow-wrap:anywhere}.notice{margin-bottom:16px}
+}
+</style>
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <div class="brand"><span class="mark" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9l-6-6v6h6M8 14l3 3 5-5"/></svg></span><b>RDK</b><span class="divider"></span>文档质量复查</div>
+  <div class="tools"><button id="print">打印</button><button id="copy">复制意见</button><button id="export" class="primary">导出复查意见 ↓</button></div>
+</div></div>
+<div class="wrap">
+  <div class="intro">
+    <div><h1>Jira 工单复查</h1><div class="meta" id="metadata"></div></div>
+    <div class="stat"><div class="row"><strong id="progressText" aria-live="polite"></strong><span class="small" id="percent"></span></div><progress id="progress" aria-label="复查进度"></progress></div>
+  </div>
+  <main>
+    <aside class="rail">
+      <div class="panel">
+        <div class="navHead"><h3>草稿清单</h3><span class="small" id="count"></span></div>
+        <div class="filters" id="filters"><input type="search" id="search" placeholder="搜索标题、版本、原编号" aria-label="搜索草稿"><select id="filter" aria-label="筛选复查状态"><option value="">全部状态</option><option value="pending">待复查</option><option value="pass">通过</option><option value="edit">需修改</option><option value="hold">暂缓</option></select></div>
+        <nav id="nav" aria-label="选择草稿"></nav>
+      </div>
+      <section id="excluded" class="notice" hidden><h3>未纳入草稿</h3><ul></ul></section>
+      <p class="tip small"><strong>仅供本地复查</strong>页面不会提交或修改 Jira。复查意见只保留在当前页面，关闭前请复制或导出。实际提交需要在对话里另行确认。</p>
+    </aside>
+    <section id="drafts" aria-label="工单详情"><p id="empty" class="panel" hidden>没有匹配的草稿。请调整搜索或筛选条件。</p></section>
+  </main>
+</div>
+<noscript>请在浏览器中打开本地 HTML 并启用 JavaScript，以便查看和标记草稿。</noscript>
+<div id="toast" role="status"></div>
+<script type="application/json" id="data">__REVIEW_DATA__</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const data=JSON.parse($('data').textContent)
+const rows=data.items
+const decisions={pending:'待复查',pass:'通过',edit:'需修改',hold:'暂缓'}
+const actions={preview:'离线草稿',example:'仅演示',create:'待创建',resume:'仅补附件',done:'已提交',verified:'已提交 · 回读一致',duplicate:'重复跳过'}
+const tone={pending:'',pass:'green',edit:'gold',hold:'blue'}
+const state=new Map(rows.map(x=>[x.id,{choice:'pending',note:''}]))
+const number=n=>String(n).padStart(2,'0')
+const source=x=>x.source||'原始记录 '+x.sources.join('、')
+const issue=key=>data.base+'/browse/'+key
+let current=rows[0]?.id
+let visible=rows
+let timer
+function el(parent,tag,text,cls){
+  const node=document.createElement(tag)
+  if(text!==undefined)node.textContent=text
+  if(cls)node.className=cls
+  parent.append(node)
+  return node
+}
+function link(parent,url,label,local=false){
+  if(!(local ? /^\.\/[^\\?#]+$/.test(url) : /^https?:\/\//i.test(url))){
+    return el(parent,'span',label)
+  }
+  const a=el(parent,'a',label+' ↗')
+  a.href=url
+  a.target='_blank'
+  a.rel='noopener noreferrer'
+  return a
+}
+function tag(parent,text,color=''){return el(parent,'span',text,'tag '+color)}
+function toast(text){
+  $('toast').textContent=text
+  clearTimeout(timer)
+  timer=setTimeout(()=>{$('toast').textContent=''},3600)
+}
+function refresh(){
+  let done=0
+  for(const x of rows){
+    const v=state.get(x.id)
+    if(v.choice!=='pending') done++
+    const label=$('state'+x.id)
+    label.textContent=decisions[v.choice]
+    label.className='tag '+tone[v.choice]
+    $('print'+x.id).textContent=decisions[v.choice]+(v.note?' · '+v.note:'')
+    for(const b of $('buttons'+x.id).children)b.setAttribute('aria-pressed',String(v.choice===b.dataset.value))
+  }
+  $('progressText').textContent='已复查 '+done+' / '+rows.length+' 张'
+  $('percent').textContent=Math.round(100*done/Math.max(1,rows.length))+'%'
+  $('progress').max=rows.length||1
+  $('progress').value=done
+  const term=$('search').value.trim().toLowerCase()
+  const status=$('filter').value
+  visible=rows.filter(x=>(!status||state.get(x.id).choice===status)&&(!term||
+    [x.summary,x.description,x.component,x.versions.join(' '),source(x),x.id,x.sources.join(' ')].join(' ').toLowerCase().includes(term)))
+  if(!visible.some(x=>x.id===current))current=visible[0]?.id
+  $('empty').hidden=visible.length>0
+  $('count').textContent=visible.length+' / '+rows.length+' 张'
+  for(const x of rows){
+    const b=$('pick'+x.id)
+    b.hidden=!visible.includes(x)
+    b.setAttribute('aria-current',String(current===x.id))
+    $('draft'+x.id).hidden=current!==x.id
+  }
+  const i=visible.findIndex(x=>x.id===current)
+  if(i>=0){
+    $('prev'+current).disabled=i===0
+    $('next'+current).disabled=i===visible.length-1
+  }
+}
+function choose(id,scroll){
+  current=id
+  refresh()
+  if(scroll){
+    $('draft'+current).scrollIntoView({block:'start'})
+    $('pick'+current).scrollIntoView({block:'nearest'})
+  }
+}
+function build(x){
+  const pick=el($('nav'),'button',undefined,'pick')
+  pick.id='pick'+x.id
+  pick.onclick=()=>choose(x.id,false)
+  const navRow=el(pick,'span',undefined,'row')
+  el(navRow,'span','#'+number(x.id),'no')
+  tag(navRow,'').id='state'+x.id
+  el(pick,'span',x.summary,'label')
+  el(pick,'span',x.severity+' · '+source(x),'sub')
+  const card=el($('drafts'),'article',undefined,'draft')
+  card.id='draft'+x.id
+  const head=el(card,'header')
+  const row=el(head,'div',undefined,'row')
+  el(row,'span','草稿 '+number(x.id)+'  /  '+source(x),'no')
+  tag(row,actions[x.action],x.action==='create'?'blue':['done','verified'].includes(x.action)?'green':'gold')
+  el(head,'h2',x.summary)
+  const chips=el(head,'div',undefined,'pills')
+  for(const [k,v] of [['组件',x.component],['严重程度',x.severity],['影响版本',x.versions.join('、')]]){
+    const chip=el(chips,'span')
+    el(chip,'span',k,'small')
+    el(chip,'b',v,k==='严重程度'?'tag '+({Block:'red',Major:'red',Normal:'gold',Minor:'green'}[v]):'')
+  }
+  const detail=el(card,'section',undefined,'part')
+  el(detail,'h3','工单描述')
+  for(const line of x.description.split('\n')){
+    const m=/^【([^】]+)】\s*(.*)$/.exec(line)
+    const lineEl=el(detail,'div',undefined,'line')
+    el(lineEl,'strong',m?m[1]:'原文')
+    const content=el(lineEl,'div')
+    if(m&&m[1]==='页面'){
+      const path=el(content,'div',undefined,'location')
+      for(const part of m[2].split(/(\s+)/)){
+        if(/^https?:\/\//i.test(part))link(path,part,part)
+        else path.append(document.createTextNode(part))
+      }
+    }else el(content,'p',m?m[2]:line)
+    if(m&&m[1]==='截图')for(const f of x.files){
+      const file=el(content,'div',undefined,'match')
+      if(f.href)link(file,f.href,f.ref,true)
+      else el(file,'span',f.ref)
+      el(file,'span',f.size+' B · '+f.name,'small')
+      if(x.action==='resume')tag(file,x.remaining.includes(f.name)?'待补传':'已上传')
+    }
+  }
+  const evidence=el(card,'section',undefined,'part')
+  const evTitle=el(evidence,'div',undefined,'row')
+  el(evTitle,'h3','核验与查重')
+  if(x.key){
+    link(evTitle,issue(x.key),x.key)
+    if(x.action==='verified')el(evidence,'p','已从 Jira 回读并核对提单人、项目、类型、标题、描述、组件、严重程度和版本。'+(x.files.length?'已核对所需附件的文件名与大小。':''),'small')
+  }
+  else if(!data.user||x.action==='example')tag(evTitle,'未在线查重','gold')
+  else if(x.matches.length)tag(evTitle,'命中 '+x.matches.length+' 条线索','gold')
+  else tag(evTitle,'未发现直接匹配','green')
+  if(x.evidence)el(evidence,'p',x.evidence,'finding')
+  if(x.links.length){
+    const links=el(evidence,'div',undefined,'related')
+    for(const l of x.links)link(links,l.url,l.label)
+  }
+  for(const other of x.matches){
+    const line=el(evidence,'div',undefined,'match')
+    link(line,issue(other.key),other.key)
+    tag(line,other.exact?'重复跳过':'需核对','gold')
+    el(line,'span',other.summary)
+  }
+  for(const other of x.related){
+    const line=el(evidence,'div',undefined,'match')
+    link(line,other.url,other.label)
+    tag(line,'人工比对')
+    el(line,'span',other.detail)
+  }
+  if(!x.evidence&&!x.matches.length&&!x.related.length&&!x.key)
+    el(evidence,'p',!data.user||x.action==='example'?'尚未联网检查，提交前须重新核对真实页面、版本和重复项。':'检索范围受 Jira 权限和索引影响，仍需核对同义表述。','small')
+  const decision=el(card,'section',undefined,'decision')
+  const label=el(decision,'div',undefined,'reviewHead')
+  el(label,'h3',x.action==='verified'?'本地备注':'我的复查意见')
+  const answers=el(label,'div',undefined,'answers')
+  answers.id='buttons'+x.id
+  for(const [k,v] of Object.entries(decisions)){
+    const b=el(answers,'button',v)
+    b.dataset.value=k
+    b.onclick=()=>{
+      state.get(x.id).choice=k
+      if($('filter').value&&$('filter').value!==k)$('filter').value=''
+      refresh()
+      if(k==='edit')input.focus()
+    }
+  }
+  const input=el(decision,'textarea')
+  input.rows=2
+  input.setAttribute('aria-label','草稿 '+x.id+' 的修改意见')
+  input.placeholder='可选，写下修改建议或暂缓原因…'
+  input.oninput=()=>{state.get(x.id).note=input.value;refresh()}
+  el(decision,'p','','printOnly').id='print'+x.id
+  const footer=el(decision,'div',undefined,'footer')
+  el(footer,'span','复查意见只保留在本页。','small')
+  const nav=el(footer,'div',undefined,'tools')
+  nav.hidden=rows.length<2
+  for(const [key,title,delta] of [['prev','上一张',-1],['next','下一张',1]]){
+    const b=el(nav,'button',title)
+    b.id=key+x.id
+    b.onclick=()=>{const to=visible[visible.indexOf(x)+delta];if(to)choose(to.id,true)}
+  }
+}
+function feedback(){
+  const head='RDK 文档复查意见 · '+data.created+'（仅供复核，不授权提交）'
+  return [head,...rows.map(x=>{
+    const v=state.get(x.id)
+    return '#'+number(x.id)+' ['+decisions[v.choice]+'] '+x.summary+'\n'+source(x)+(v.note.trim()?'\n意见：'+v.note.trim():'')
+  }),...data.excluded.map(note=>'未纳入草稿 · '+note)].join('\n\n')
+}
+for(const text of ['MANUAL / Bug',data.user?'提单账号 '+data.user:'离线预览 · 未核验账号',data.created.replace('T',' ')])
+  el($('metadata'),'span',text)
+if(data.base)el($('metadata'),'span',data.base)
+if(data.excluded.length){
+  $('excluded').hidden=false
+  for(const note of data.excluded)el($('excluded').querySelector('ul'),'li',note)
+}
+if(!rows.length){
+  $('empty').textContent='暂无可提交的草稿。请先核对下列问题和缺少的证据。'
+  $('drafts').append($('excluded'))
+  document.querySelector('.stat').hidden=true
+  document.querySelector('.panel').hidden=true
+}
+if(rows.length && rows.every(x=>x.action==='verified')){
+  document.querySelector('h1').textContent='Jira 提交回读结果'
+  document.title='RDK 文档提单回读 · MANUAL'
+  document.querySelector('.tip').textContent='这些工单已提交并从 Jira 回读核对。本地标记不修改已建工单。'
+}
+$('filters').hidden=rows.length<2
+rows.forEach(build)
+$('search').oninput=refresh
+$('filter').onchange=refresh
+$('print').onclick=()=>window.print()
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(feedback());toast('已复制全部复查意见')}
+  catch{toast('浏览器未允许复制，请用“导出复查意见”保存。')}
+}
+$('export').onclick=()=>{
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob(['\ufeff',feedback()],{type:'text/plain;charset=utf-8'}))
+  a.download='rdk-review-'+data.created.slice(0,10)+'.txt'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  toast('已生成意见文件，未提交工单。')
+}
+refresh()
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "RDK 文档 Jira 提单助手"
+  short_description: "整理 RDK 手册反馈，配置个人令牌，查重并在审核确认后提交 Jira"
+  default_prompt: "使用 $dev-rdk-doc-jira-helper 整理我的 RDK 手册问题，连接 Jira 查重，先展示中文草稿和附件清单。"
