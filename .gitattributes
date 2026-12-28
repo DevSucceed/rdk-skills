@@ -1,0 +1,7 @@
+# Keep this multi-file skill portable on Git for Windows and Unix.
+skills/domain/dev-rdk-doc-jira-helper/**/*.sh text eol=lf
+skills/domain/dev-rdk-doc-jira-helper/**/*.cmd text eol=crlf
+skills/domain/dev-rdk-doc-jira-helper/**/*.html text eol=lf
+skills/domain/dev-rdk-doc-jira-helper/**/*.py text eol=lf
+skills/domain/dev-rdk-doc-jira-helper/**/*.md text eol=lf
+skills/domain/dev-rdk-doc-jira-helper/**/*.yaml text eol=lf
