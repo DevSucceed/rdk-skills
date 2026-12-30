@@ -78,7 +78,8 @@ jobs:
       github.event.pull_request.head.repo.fork == false &&
       github.actor != 'dependabot[bot]' &&
       github.event.pull_request.user.login != 'dependabot[bot]' &&
-      (needs.skill-gate-notify.result == 'success' || needs.skill-gate-notify.result == 'failure')
+      (needs.skill-gate-notify.result == 'failure' ||
+       (needs.skill-gate-notify.result == 'success' && github.event.pull_request.draft == false))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,18 +90,17 @@ jobs:
         env:
           GATE_RESULT: ${{ needs.skill-gate-notify.result }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         with:
           script: |
-            const { GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID, PR_NUMBER, PR_AUTHOR, GATE_RESULT } = process.env;
+            const { GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID, PR_NUMBER, GATE_RESULT } = process.env;
             const [owner, repo] = GITHUB_REPOSITORY.split('/');
             const url = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
             const ok = GATE_RESULT === 'success';
             const body = [
               `### ${ok ? '✅ PASS' : '❌ FAIL'} · RDK Skills 合规与署名门禁`,
-              `[PR #${PR_NUMBER}](${url}/pull/${PR_NUMBER}) · 提交人 @${PR_AUTHOR}`,
+              `[PR #${PR_NUMBER}](${url}/pull/${PR_NUMBER})`,
               ok ? '请非作者技术守门人复核技能实机可用性后合入。' : '请作者查看检查结果，修复后重新提交。涉及隐私或密钥时，请勿在评论中粘贴原文。',
-              `[查看本次检查](${url}/actions/runs/${GITHUB_RUN_ID})`,
+              `[查看 Actions 检查记录](${url}/actions/runs/${GITHUB_RUN_ID})`,
             ].join('\n\n');
             await github.rest.issues.createComment({ owner, repo, issue_number: Number(PR_NUMBER), body });
 
@@ -115,7 +115,8 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.head.repo.fork == false &&
         github.actor != 'dependabot[bot]' &&
-        github.event.pull_request.user.login != 'dependabot[bot]'))
+        github.event.pull_request.user.login != 'dependabot[bot]' &&
+        (needs.skill-gate-notify.result == 'failure' || github.event.pull_request.draft == false)))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -147,7 +148,7 @@ jobs:
             console.log('Feishu is not configured. Skipping notification.');
             process.exit(0);
           }
-          if (pr && ok && env.PR_DRAFT === 'true') {
+          if (pr && ok && env.PR_DRAFT !== 'false') {
             console.log('Draft passed. Waiting for ready_for_review.');
             process.exit(0);
           }
@@ -168,15 +169,22 @@ jobs:
             return /^ou_[a-z0-9_-]{1,100}$/i.test(id || '') ? `<at id=${id}></at>` : `@${login}`;
           }
           const author = env.PR_AUTHOR || env.GITHUB_ACTOR;
-          const reviewers = (env.REVIEWERS || '').split(',')
-            .filter(login => /^[a-z0-9-]{1,39}$/i.test(login) && login.toLowerCase() !== author.toLowerCase());
-          const review = reviewers.map(mention).join(' ') || '非作者守门人';
+          // Exclude both the login and other aliases mapped to the author's Feishu ID.
+          const reviewers = new Set();
+          const authorTag = mention(author);
+          for (const login of (env.REVIEWERS || '').toLowerCase().split(',')) {
+            if (!/^[a-z0-9-]{1,39}$/.test(login) || login === author.toLowerCase()) continue;
+            const tag = mention(login);
+            if (tag !== authorTag) reviewers.add(tag);
+          }
+          const review = [...reviewers].join(' ') || '非作者守门人';
+          const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
           const action = pr
             ? (ok ? `请 ${review} 复核实机可用性并合并。` : `请 ${mention(author)} 修复后重推。`)
-            : (ok ? '技能已合入主线，发布状态请查看发布流程。' : '主线检查失败，请维护者查看检查结果。');
+            : (ok ? '技能已合入主线，发布状态请查看发布流程。' : '主线技能检查或测试失败，请暂停安装和同步，前往 Actions 排查。');
           const repo = env.GITHUB_REPOSITORY;
           const target = pr ? `pull/${env.PR_NUMBER}` : `commit/${env.GITHUB_SHA}`;
-          const url = `${env.GITHUB_SERVER_URL}/${repo}/${target}`;
+          const url = ok ? `${env.GITHUB_SERVER_URL}/${repo}/${target}` : runUrl;
           const subject = pr ? `PR #${env.PR_NUMBER}` : `main@${env.GITHUB_SHA.slice(0, 7)}`;
           const status = ok ? (pr ? '待复核' : '主线检查通过') : '检查失败';
           // Keep the title and display name out of Markdown and all link targets.
@@ -190,13 +198,13 @@ jobs:
             elements: [
               { tag: 'div', text: { tag: 'plain_text', content: [
                 pr ? `标题　${title}` : `提交　${env.GITHUB_SHA}`,
-                `提交人　${label ? label + ' ' : ''}@${author}`,
+                `提交人　${label || author}`,
                 `RDK Skills 合规与署名门禁　${ok ? 'PASS' : 'FAIL'}`,
               ].join('\n') } },
               { tag: 'markdown', content: action },
               { tag: 'action', actions: [{
                 tag: 'button', type: ok ? 'primary' : 'danger', url,
-                text: { tag: 'plain_text', content: pr ? '打开 PR' : '查看变更提交' },
+                text: { tag: 'plain_text', content: ok ? (pr ? '打开 PR' : '查看变更提交') : '前往 Actions 排查' },
               }] },
             ],
           };
