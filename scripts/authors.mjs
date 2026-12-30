@@ -98,17 +98,24 @@ function fields(text){
  return out
 }
 
-function history(root,folder){
- const result={ordinary:[],merges:[],updated:null}
- if(!fs.existsSync(path.join(root,'.git')))return result
+function assertFullHistory(root){
+ if(!fs.existsSync(path.join(root,'.git')))return
  const git=(...args)=>execFileSync('git',['--no-replace-objects','--literal-pathspecs',
   '-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','log.showSignature=false',...args],
   {cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:16*1024*1024})
+ let shallow
+ try{shallow=git('rev-parse','--is-shallow-repository').trim()}catch{reject()}
+ if(shallow!=='false'){
+  throw Object.assign(Error('拒绝构建 · 浅克隆缺少完整历史，请执行 git fetch --unshallow 后重试'),{code:'ERR_SHALLOW_REPOSITORY'})
+ }
+ return git
+}
+
+function history(root,folder){
+ const result={ordinary:[],merges:[],updated:null}
  try{
-  if(git('rev-parse','--is-shallow-repository').trim()!=='false'){
-   throw Object.assign(Error('拒绝构建 · 浅克隆缺少完整历史，请执行 git fetch --unshallow 后重试'),{code:'ERR_SHALLOW_REPOSITORY'})
-  }
-  if(!git('rev-list','-1','--all'))return result
+  const git=assertFullHistory(root)
+  if(!git||!git('rev-list','-1','--all'))return result
   const dir=path.relative(root,folder).split(path.sep).join('/'),file=dir+'/SKILL.md'
   const recent=git('log','--topo-order','-1','--format=%ct%x00%an','--',dir).replace(/\n$/,'')
   const [seconds,lastName]=recent.split('\0')
@@ -172,6 +179,7 @@ function unique(people){
 }
 
 export function attribution(root,folder,text){
+ assertFullHistory(root)
  check(checkResources(root,folder,text))
  if(/[\uFFFD\u0000\u202a-\u202e\u2066-\u2069]/.test(text))reject()
  if(/[＠﹫\p{Cf}]/u.test(text)||/[^\s"'([,]@/mu.test(text))reject()
