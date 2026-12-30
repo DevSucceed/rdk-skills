@@ -105,7 +105,9 @@ function history(root,folder){
   '-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null','-c','log.showSignature=false',...args],
   {cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:16*1024*1024})
  try{
-  if(git('rev-parse','--is-shallow-repository').trim()!=='false')reject()
+  if(git('rev-parse','--is-shallow-repository').trim()!=='false'){
+   throw Object.assign(Error('拒绝构建 · 浅克隆缺少完整历史，请执行 git fetch --unshallow 后重试'),{code:'ERR_SHALLOW_REPOSITORY'})
+  }
   if(!git('rev-list','-1','--all'))return result
   const dir=path.relative(root,folder).split(path.sep).join('/'),file=dir+'/SKILL.md'
   const recent=git('log','--topo-order','-1','--format=%ct%x00%an','--',dir).replace(/\n$/,'')
@@ -152,7 +154,10 @@ function history(root,folder){
   result.ordinary.reverse()
   result.merges.reverse()
   return result
- }catch{reject()}
+ }catch(err){
+  if(err?.code==='ERR_SHALLOW_REPOSITORY')throw err
+  reject()
+ }
 }
 
 function unique(people){

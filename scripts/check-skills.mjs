@@ -42,7 +42,10 @@ function walk(dir) {
       if (ent.name === 'SKILL.md' && !rel.split(path.sep).includes('_template')) {
         skillCount++;
         try { attribution(ROOT, path.dirname(full), txt); }
-        catch { errors.push('署名、历史或内容校验未通过，请补充真实个人 author 或以真实身份提交'); }
+        catch (err) {
+          if (err?.message?.includes('git fetch --unshallow')) errors.push(err.message);
+          else errors.push('署名、历史或内容校验未通过，请补充真实个人 author 或以真实身份提交');
+        }
         const dirName = path.basename(path.dirname(full));
         if (!/^dev-[a-z0-9]+(-[a-z0-9]+)*$/.test(dirName)) {
           errors.push(`Skill directory must use dev-* prefix: ${rel}`);

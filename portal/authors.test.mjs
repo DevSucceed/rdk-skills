@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {collect,build} from './build.mjs'
+import {attribution} from '../scripts/authors.mjs'
 
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'credit-'))
@@ -229,4 +230,30 @@ test('deleted and recreated file starts a new authorship line',t=>{
  assert.deepEqual(read().authors,[{name:'New Person'}])
  assert.deepEqual(read().contributors,[])
  both(true)
+})
+
+function shallowFixture(t){
+ const {root,write,git,commit,check}=fixture(t)
+ git('init','-q')
+ write('author: Ada')
+ git('add','scripts')
+ commit('Ada')
+ write('author: Ada','updated');commit('Ada')
+ assert.equal(check().status,0)
+ git('clone','--quiet','--depth=1','file://'+root,'shallow')
+ assert.equal(git('-C','shallow','rev-parse','--is-shallow-repository').toString().trim(),'true')
+ return path.join(root,'shallow')
+}
+test('attribution rejects a shallow clone with recovery instructions even with an explicit author',t=>{
+ const root=shallowFixture(t)
+ const folder=path.join(root,'skills/core/dev-test')
+ const text=fs.readFileSync(path.join(folder,'SKILL.md'),'utf8')
+ assert.throws(()=>attribution(root,folder,text),/拒绝构建.*git fetch --unshallow/)
+})
+test('check-skills preserves the shallow clone recovery instructions',t=>{
+ const cwd=shallowFixture(t)
+ const result=spawnSync(process.execPath,['scripts/check-skills.mjs'],{cwd,encoding:'utf8'})
+ assert.equal(result.status,1)
+ assert.match(result.stderr,/拒绝构建.*git fetch --unshallow/)
+ assert.doesNotMatch(result.stderr,/真实个人 author/)
 })
