@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {collect,build,check} from './build.mjs'
+import {pageFits} from './browser.mjs'
 
 const root=fs.realpathSync(fileURLToPath(new URL('..',import.meta.url)))
 const read=p=>fs.readFileSync(p,'utf8')
@@ -130,3 +131,15 @@ test('v2.2 grid capacity matches the viewport contract and keeps empty tracks',(
  const capacity=w=>Math.max(1,Math.floor((Math.min(1580,.94*w)+14)/314))
  assert.deepEqual([1920,1440,1280,1024,768,390,320].map(capacity),[5,4,3,3,2,1,1])
 })
+
+for(const [label,scrollWidth,clientWidth,innerWidth,expected] of [
+ ['no gutter',1920,1920,1920,true],
+ ['classic scrollbar',1905,1905,1920,true],
+ ['one pixel of real overflow behind a scrollbar',1906,1905,1920,false],
+ ['client wider than viewport',1921,1921,1920,false],
+ ['scroll width smaller than client width',1904,1905,1920,false]
+]){
+ test('root width: '+label,()=>{
+  assert.equal(pageFits({scrollWidth,clientWidth,innerWidth}),expected)
+ })
+}

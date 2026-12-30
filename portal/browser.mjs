@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process'
-import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,rmSync} from 'node:fs'
+import {existsSync,mkdirSync,mkdtempSync,realpathSync,writeFileSync,readFileSync,rmSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -7,6 +8,15 @@ import {once} from 'node:events'
 import {join} from 'node:path'
 import {assetName} from './assets.mjs'
 import {build,collect} from './build.mjs'
+
+// A classic vertical scrollbar occupies part of innerWidth, but not clientWidth.
+export function pageFits({scrollWidth,clientWidth,innerWidth}){
+ return scrollWidth===clientWidth&&clientWidth<=innerWidth
+}
+const rootWidths='('+function(){
+ const {scrollWidth,clientWidth}=document.documentElement
+ return {scrollWidth,clientWidth,innerWidth}
+}+')()'
 
 // Build genuine stand-alone pages in a temporary directory, never in skills/ or dist/.
 function densePreview(dir,rev){
@@ -44,6 +54,7 @@ function densePreview(dir,rev){
  return build(dir,rev,join(dir,'output'),assets,true)
 }
 
+async function runBrowser(){
 const out=process.argv[3],data=JSON.parse(readFileSync('dist/catalog.json'))
 if(out)mkdirSync(out,{recursive:true})
 const profile=mkdtempSync(join(tmpdir(),'portal-test-'))
@@ -109,6 +120,10 @@ try{
  await wait(500)
 
 const at=async expr=>assert.equal(await evaluate(expr),true,'browser expectation '+expr.substring(0,80))
+const checkPage=async()=>{
+ const page=await evaluate(rootWidths)
+ assert(pageFits(page),JSON.stringify(page))
+}
 const click=async selector=>{await evaluate('document.querySelector('+JSON.stringify(selector)+').click()');await wait(100)}
 const key=async (key,code=key)=>{for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:key==='Escape'?27:191});await wait(120)}
 const type=async q=>{await evaluate('search.value='+JSON.stringify(q)+';search.dispatchEvent(new Event("input"))')}
@@ -118,7 +133,7 @@ const measure=async(width,height,expected,kind)=>{
  await resize(width,height,width<768)
  await evaluate('document.activeElement.blur();window.scrollTo(0,0)')
  await wait(180)
- const m=await evaluate('('+function(){
+ const m=await evaluate('('+function(page){
   const rect=n=>n.getBoundingClientRect()
   const cards=[...grid.querySelectorAll('.card')]
   const top=rect(grid).top,first=rect(cards[0])
@@ -130,16 +145,16 @@ const measure=async(width,height,expected,kind)=>{
    gridTop:top,cardWidth:first.width,maxHeight:Math.max(...cards.map(n=>rect(n).height)),
    complete:cards.filter(n=>rect(n).bottom<=innerHeight&&rect(n).top>=0).length,
    stickyHeight:rect(toolbar).height,stickyPercent:100*rect(toolbar).height/innerHeight,
-   overflow:document.documentElement.scrollWidth-innerWidth,
+   page,overflow:page.scrollWidth-page.clientWidth,
    inside:Math.max(...elements.map(n=>n.scrollWidth-n.clientWidth)),
    actions:cards.every(n=>[...n.querySelector('.actions').children].every(b=>rect(b).height<=33))
   }
- }+')()')
+ }+')('+rootWidths+')')
  console.log(kind,JSON.stringify(m))
  assert.equal(m.width,width);assert.equal(m.height,height);assert.equal(m.scale,out?2:1)
  assert.equal(m.columns,expected)
  assert.equal(m.inRow,Math.min(expected,kind==='live'?data.items.length:24))
- assert.equal(m.overflow,0);assert.equal(m.inside,0);assert(m.actions)
+ assert(pageFits(m.page),JSON.stringify(m.page));assert.equal(m.inside,0);assert(m.actions)
  assert(m.stickyPercent<12)
  if(width>=768)assert(m.maxHeight<=240&&m.maxHeight>=205)
  if(width===1440&&kind==='dense24')assert(m.gridTop<=380&&m.complete>=6)
@@ -335,11 +350,11 @@ for(const width of [390,320]){
  await evaluate('window.scrollTo(0,0)')
  await wait(220)
  async function bounds(kind){
-  const dims=await evaluate('[innerWidth,document.documentElement.scrollWidth,...Array.from(document.querySelectorAll("dialog[open],dialog[open] .scroll,.card,.toolbar,.actions,.batch:not([hidden])"),n=>n.scrollWidth-n.clientWidth)]')
-  console.log(kind,'viewport, page, internal overflow',dims.join(','))
-  assert.equal(dims[0],width)
-  assert.equal(dims[1],width)
-  assert(dims.slice(2).every(n=>n<=0))
+  const [page,...inside]=await evaluate('['+rootWidths+',...Array.from(document.querySelectorAll("dialog[open],dialog[open] .scroll,.card,.toolbar,.actions,.batch:not([hidden])"),n=>n.scrollWidth-n.clientWidth)]')
+  console.log(kind,'root widths, internal overflow',JSON.stringify(page),inside.join(','))
+  assert.equal(page.innerWidth,width)
+  assert(pageFits(page),JSON.stringify(page))
+  assert(inside.every(n=>n<=0))
  }
  await bounds('catalog')
  await click('.actions .textlink')
@@ -418,11 +433,13 @@ for(const dims of viewports){
  await at('grid.querySelectorAll(".flow").length===4&&[...grid.children].every(s=>s.clientWidth===grid.clientWidth&&s.querySelector(".number").textContent==="6"&&s.querySelectorAll(".flow-grid .card").length===6&&getComputedStyle(s.querySelector(".flow-grid")).gridTemplateColumns.split(" ").length===getComputedStyle(grid).gridTemplateColumns.split(" ").length)')
  await click('.views .tab')
  if(width<=900)await click('.more')
- await at('!!sort.offsetWidth&&document.documentElement.scrollWidth===innerWidth')
+ await at('!!sort.offsetWidth')
+ await checkPage()
  await evaluate('window.gridCard=grid.firstChild')
  await click('.density button:last-child')
  await at('grid.firstChild===window.gridCard&&grid.classList.contains("list-mode")&&getComputedStyle(grid).gridTemplateColumns.split(" ").length===1')
- await at('document.documentElement.scrollWidth===innerWidth&&[...grid.querySelectorAll(".card,.actions,.headrow,.meta")].every(n=>n.scrollWidth<=n.clientWidth)')
+ await checkPage()
+ await at('[...grid.querySelectorAll(".card,.actions,.headrow,.meta")].every(n=>n.scrollWidth<=n.clientWidth)')
  await at(width<768?'grid.firstChild.offsetHeight>=200':'[...grid.children].every(n=>n.offsetHeight>=52&&n.offsetHeight<=64)')
  if(width===1440){
   await evaluate('window.scrollTo(0,grid.offsetTop-toolbar.offsetHeight-6)')
@@ -435,7 +452,8 @@ for(const dims of viewports){
  await evaluate('window.scrollTo(0,0)')
  await click('.headrow input')
  await click('.toolrow summary')
- await at('toolMenu.open&&document.documentElement.scrollWidth===innerWidth')
+ await at('toolMenu.open')
+ await checkPage()
  await click('.toolrow .choice:last-child')
  await at('bar.querySelector(".primary").textContent.endsWith("DeepSeek Harness")')
  await click('.batch .primary')
@@ -509,3 +527,6 @@ assert.deepEqual(network,allowed)
  await close;await wait(500)
  rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200})
 }
+}
+
+if(process.argv[1]&&existsSync(process.argv[1])&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url))await runBrowser()
