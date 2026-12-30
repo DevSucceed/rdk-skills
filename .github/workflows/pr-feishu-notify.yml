@@ -1,0 +1,202 @@
+name: Skill PR Gate & Feishu Notify
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  skill-gate-notify:
+    name: Check Skills & Notify Feishu Reviewers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13'
+
+      - name: Run skill compliance & attribution gate
+        id: gate
+        run: |
+          set -o pipefail
+          node scripts/check-skills.mjs 2>&1 | tee gate_output.txt
+
+      - name: Run unit tests
+        id: tests
+        run: node --test
+
+      - name: Comment PR with gate status
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const out = fs.existsSync('gate_output.txt') ? fs.readFileSync('gate_output.txt', 'utf8').trim() : '(no output)';
+            const ok = '${{ steps.gate.outcome }}' === 'success' && '${{ steps.tests.outcome }}' === 'success';
+            const icon = ok ? '✅' : '❌';
+            const author = context.payload.pull_request?.user?.login || context.actor;
+            const body = [
+              `### ${icon} RDK Skills 合规与署名门禁：${ok ? 'PASS（待非作者守门人复核合入）' : 'FAIL（已阻断，请作者修复后重推）'}`,
+              '',
+              `- 提交人：@${author}`,
+              `- 下一步动作：${ok ? '请技术守门人（非作者）复核技能实机可用性后合入' : '请 @' + author + ' 查看下方检查明细修复后重推'}`,
+              '',
+              '```text',
+              out.slice(0, 2000),
+              '```',
+            ].join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      - name: Notify Feishu group via App Bot or Webhook
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && always()
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_CHAT_ID: ${{ secrets.FEISHU_CHAT_ID }}
+          FEISHU_OWNER_MAP_JSON: ${{ secrets.FEISHU_OWNER_MAP_JSON }}
+          FEISHU_TOPIC_WEBHOOK: ${{ secrets.FEISHU_TOPIC_WEBHOOK }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+        run: |
+          node - << 'EOF'
+          const appId = (process.env.FEISHU_APP_ID || '').trim();
+          const appSecret = (process.env.FEISHU_APP_SECRET || '').trim();
+          const chatId = (process.env.FEISHU_CHAT_ID || '').trim();
+          const webhookUrl = (process.env.FEISHU_TOPIC_WEBHOOK || '').trim();
+          const useAppBot = Boolean(appId && appSecret && chatId);
+          if (!useAppBot && !webhookUrl) {
+            console.log('No Feishu secret configured; skipping push.');
+            process.exit(0);
+          }
+
+          const ev = process.env.GITHUB_EVENT_NAME;
+          const ok = process.env.GATE_OUTCOME === 'success' && process.env.TEST_OUTCOME === 'success';
+          if (ev === 'pull_request' && process.env.PR_DRAFT === 'true' && ok) {
+            console.log('Draft PR passed gate; skipping group mention until Ready.');
+            process.exit(0);
+          }
+
+          const rawMap = process.env.FEISHU_OWNER_MAP_JSON ? JSON.parse(process.env.FEISHU_OWNER_MAP_JSON) : {};
+          const ownerMap = new Map();
+          const names = {
+            xuguosheng110: '徐国晟',
+            maxma615: '马超',
+            Dasoncai: '蔡兴顺',
+            grayiop: '曾龙',
+            shockley6668: '黄树坤',
+            JasperXzy: '徐正一',
+            CanNyCat17: '周苓萱',
+          };
+          for (const [k, v] of Object.entries(rawMap || {})) {
+            const oid = typeof v === 'string' ? v : v?.open_id;
+            if (oid) ownerMap.set(k.toLowerCase(), oid.trim());
+            if (v && typeof v === 'object' && v.name) names[k] = v.name;
+          }
+          const mention = (login) => {
+            const oid = ownerMap.get(String(login || '').toLowerCase());
+            return oid ? `<at id=${oid}></at>` : (names[login] || `@${login}`);
+          };
+
+          const author = process.env.PR_AUTHOR || process.env.GITHUB_ACTOR || 'unknown';
+          const repo = process.env.GITHUB_REPOSITORY || '';
+          const sha = (process.env.GITHUB_SHA || '').slice(0, 7);
+          const targetUrl = ev === 'pull_request' ? process.env.PR_URL : (process.env.COMMIT_URL || `https://github.com/${repo}/commit/${sha}`);
+          const defaults = ['maxma615', 'Dasoncai'];
+          const fallback = ['xuguosheng110', 'maxma615', 'Dasoncai'];
+          let reviewers = defaults.filter((r) => r.toLowerCase() !== author.toLowerCase());
+          if (reviewers.length === 0) reviewers = fallback.filter((r) => r.toLowerCase() !== author.toLowerCase());
+
+          const title = ev === 'pull_request'
+            ? (ok ? `[Skill 待复核 PR #${process.env.PR_NUMBER}] ${repo}` : `[Skill 门禁阻断 PR #${process.env.PR_NUMBER}] ${repo}`)
+            : `[RDK Skill 已发布] ${repo}@${sha}`;
+          const actionText = ev === 'pull_request'
+            ? (ok ? `请 ${reviewers.map(mention).join(' ')} 复核实机可用性并合并` : `请 ${mention(author)} 修复门禁项后重推`)
+            : '能力广场与离线安装源将自动刷新';
+          const card = {
+            header: {
+              title: { tag: 'plain_text', content: title },
+              template: ev === 'push' ? 'green' : (ok ? 'blue' : 'red'),
+            },
+            elements: [
+              {
+                tag: 'markdown',
+                content: [
+                  `仓库：${repo}`,
+                  ev === 'pull_request' ? `标题：${process.env.PR_TITLE || ''}` : `提交：${sha}`,
+                  `提交人：${names[author] || author}（@${author}）`,
+                  `门禁结果：${ok ? '✅ PASS' : '❌ FAIL'}`,
+                  `待处理动作：${actionText}`,
+                  `直达链接：${targetUrl}`,
+                ].join('\n'),
+              },
+              {
+                tag: 'action',
+                actions: [
+                  {
+                    tag: 'button',
+                    text: { tag: 'plain_text', content: ev === 'pull_request' ? '打开 PR 复核' : '查看已发布变更' },
+                    type: ok ? 'primary' : 'danger',
+                    url: targetUrl,
+                  },
+                ],
+              },
+            ],
+          };
+
+          (async () => {
+            if (useAppBot) {
+              const tRes = await fetch('https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+              });
+              const tJson = await tRes.json();
+              if (!tRes.ok || tJson.code !== 0) throw new Error(`token error code=${tJson.code}`);
+              const res = await fetch('https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=chat_id', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  Authorization: `Bearer ${tJson.tenant_access_token}`,
+                },
+                body: JSON.stringify({ receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card) }),
+              });
+              const rJson = await res.json();
+              if (!res.ok || rJson.code !== 0) throw new Error(`send error code=${rJson.code}`);
+              console.log(`Feishu App Bot delivered: ${rJson.data?.message_id}`);
+            } else {
+              const res = await fetch(webhookUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ msg_type: 'interactive', card }),
+              });
+              if (!res.ok) throw new Error(`webhook HTTP ${res.status}`);
+              console.log(`Feishu webhook delivered: HTTP ${res.status}`);
+            }
+          })().catch((err) => {
+            console.error(`FEISHU_NOTIFY_FAILED: ${err.message}`);
+            process.exitCode = 1;
+          });
+          EOF
