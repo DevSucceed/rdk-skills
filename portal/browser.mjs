@@ -11,7 +11,9 @@ import {build,collect} from './build.mjs'
 
 // A classic vertical scrollbar occupies part of innerWidth, but not clientWidth.
 export function pageFits({scrollWidth,clientWidth,innerWidth}){
- return scrollWidth===clientWidth&&clientWidth<=innerWidth
+ return Number.isFinite(scrollWidth)&&Number.isFinite(clientWidth)&&Number.isFinite(innerWidth)
+  &&clientWidth>0&&scrollWidth===clientWidth&&clientWidth<=innerWidth
+  &&innerWidth-clientWidth<=32
 }
 const rootWidths='('+function(){
  const {scrollWidth,clientWidth}=document.documentElement
@@ -177,7 +179,7 @@ assert((await evaluate('JSON.stringify(catalog)'))===JSON.stringify(data),'catal
 await cards()
 await at('document.querySelector(".stat:last-child b").textContent===String(catalog.totalDownloads)&&items.every((x,i)=>document.querySelectorAll(".trail")[i].textContent.includes(x.downloads+" 次下载"))')
 await at('(()=>{const f=markdown("<img src=x onerror=alert(1)>");return !f.querySelector("img")&&f.textContent.includes("<img")})()')
-await at('document.documentElement.scrollWidth<=innerWidth')
+await checkPage()
 console.log('Chrome', (await send('Browser.getVersion')).product, 'real items',data.items.length)
 for(const dims of viewports){
  await measure(...dims,'live')

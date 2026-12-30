@@ -135,6 +135,13 @@ test('v2.2 grid capacity matches the viewport contract and keeps empty tracks',(
 for(const [label,scrollWidth,clientWidth,innerWidth,expected] of [
  ['no gutter',1920,1920,1920,true],
  ['classic scrollbar',1905,1905,1920,true],
+ ['32px gutter limit',1888,1888,1920,true],
+ ['33px gutter exceeds limit',1887,1887,1920,false],
+ ['zero client width',0,0,1920,false],
+ ['negative client width',-10,-10,1920,false],
+ ['implausibly narrow page',500,500,1920,false],
+ ['zero width within gutter limit',0,0,15,false],
+ ['negative width within gutter limit',-10,-10,15,false],
  ['one pixel of real overflow behind a scrollbar',1906,1905,1920,false],
  ['client wider than viewport',1921,1921,1920,false],
  ['scroll width smaller than client width',1904,1905,1920,false]
@@ -142,4 +149,13 @@ for(const [label,scrollWidth,clientWidth,innerWidth,expected] of [
  test('root width: '+label,()=>{
   assert.equal(pageFits({scrollWidth,clientWidth,innerWidth}),expected)
  })
+}
+for(const field of ['scrollWidth','clientWidth','innerWidth']){
+ for(const value of [Infinity,NaN]){
+  test('root width: reject '+field+' = '+value,()=>{
+   const page={scrollWidth:1905,clientWidth:1905,innerWidth:1920}
+   page[field]=value
+   assert.equal(pageFits(page),false)
+  })
+ }
 }
