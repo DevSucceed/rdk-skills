@@ -1,6 +1,7 @@
 # DevSucceed / rdk-skills
 
-> **团队内部同频同权 · RDK Skills 独立资产仓**（私有仓，所有团队成员统一 `Write` 权限）
+> [!CAUTION]
+> 🔴 **对外公开仓（PUBLIC），严禁提交内部文档、密钥、邮箱或未脱敏数据**
 
 本仓专门承接团队全部 `dev-*` Skills 资产、模板与实机评测集，沿用统一的无侵入 CLI 校验与 PR 双轨评审流程。
 

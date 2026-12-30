@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {collect,build} from './build.mjs'
+import {attribution} from '../scripts/authors.mjs'
 
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'credit-'))
@@ -229,4 +230,67 @@ test('deleted and recreated file starts a new authorship line',t=>{
  assert.deepEqual(read().authors,[{name:'New Person'}])
  assert.deepEqual(read().contributors,[])
  both(true)
+})
+
+function shallowFixture(t){
+ const {root,write,git,commit,check}=fixture(t)
+ git('init','-q')
+ write('author: Ada')
+ git('add','scripts')
+ commit('Ada')
+ write('author: Ada','updated');commit('Ada')
+ assert.equal(check().status,0)
+ git('clone','--quiet','--depth=1','file://'+root,'shallow')
+ assert.equal(git('-C','shallow','rev-parse','--is-shallow-repository').toString().trim(),'true')
+ return path.join(root,'shallow')
+}
+test('attribution rejects a shallow clone with recovery instructions even with an explicit author',t=>{
+ const root=shallowFixture(t)
+ const folder=path.join(root,'skills/core/dev-test')
+ const text=fs.readFileSync(path.join(folder,'SKILL.md'),'utf8')
+ assert.throws(()=>attribution(root,folder,text),/拒绝构建.*git fetch --unshallow/)
+})
+test('check-skills preserves the shallow clone recovery instructions',t=>{
+ const cwd=shallowFixture(t)
+ const result=spawnSync(process.execPath,['scripts/check-skills.mjs'],{cwd,encoding:'utf8'})
+ assert.equal(result.status,1)
+ assert.match(result.stderr,/拒绝构建.*git fetch --unshallow/)
+ assert.doesNotMatch(result.stderr,/真实个人 author/)
+})
+
+test('real shallow clone reports missing history before resource lookup',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'shallow-catalog-'))
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+ const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:'pipe'})
+ git('clone','--quiet','--depth=1','--no-tags',new URL('..',import.meta.url).href,'.')
+ assert.equal(git('rev-parse','--is-shallow-repository').trim(),'true')
+ // Exercise the working tree validators even when the patch is not committed yet.
+ for(const file of ['scripts/authors.mjs','scripts/check-skills.mjs','portal/build.mjs']){
+  fs.copyFileSync(new URL('../'+file,import.meta.url),path.join(root,file))
+ }
+ const skills=path.join(root,'skills')
+ const files=fs.readdirSync(skills,{recursive:true}).filter(file=>
+  path.basename(file)==='SKILL.md'&&!file.split(path.sep).includes('_template'))
+ assert(files.includes(path.join('core','dev-progress-tracker','SKILL.md')))
+ const message='拒绝构建 · 浅克隆缺少完整历史，请执行 git fetch --unshallow 后重试'
+ const run=file=>spawnSync(process.execPath,[file],{cwd:root,encoding:'utf8'})
+ await t.test('attribution gives the exact error code and message for every skill',()=>{
+  for(const file of files){
+   const full=path.join(skills,file)
+   const text=fs.readFileSync(full,'utf8')
+   assert.throws(()=>attribution(root,path.dirname(full),text),{code:'ERR_SHALLOW_REPOSITORY',message})
+  }
+ })
+ await t.test('check-skills reports only recovery guidance once per skill',()=>{
+  const result=run('scripts/check-skills.mjs')
+  assert.equal(result.status,1)
+  assert.doesNotMatch(result.stderr,/真实个人 author/)
+  assert.equal(result.stderr,'FAIL:\n'+(' - '+message+'\n').repeat(files.length))
+ })
+ await t.test('portal build fails with the exact guidance and writes no output',()=>{
+  const result=run('portal/build.mjs')
+  assert.equal(result.status,1)
+  assert.equal(result.stderr,message+'\n')
+  assert(!fs.existsSync(path.join(root,'dist')))
+ })
 })
