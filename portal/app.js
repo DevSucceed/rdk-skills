@@ -8,7 +8,40 @@ const category=x=>Object.hasOwn(labels,x.category)?labels[x.category]:x.category
 const groups=all(x=>x.flow).sort((a,b)=>Number(b==='研发排障')-Number(a==='研发排障'))
 const baseCount=items.filter(i=>i.baseline).length
 const time=new Date(catalog.generated).toISOString().slice(0,16).replace('T',' ')
-const state={view:'能力广场',type:'',query:'',tool:'Codex'}
+const boards=all(x=>x.platform).filter(p=>p&&p!=='未限定')
+const sorts={'':'默认顺序',downloads:'下载量从高到低',updated:'最近更新优先',name:'名称 A → Z'}
+const defaults={type:'',query:'',cat:'',board:'',sort:'',density:'grid'}
+const state={...defaults,view:'能力广场',tool:'Codex'}
+const url=new URL(location.href)
+const params=url.searchParams
+const page=params.get('view')
+state.query=params.get('q')||''
+if(['必装基线',...groups].includes(params.get('flow')))state.type=params.get('flow')
+if(Object.hasOwn(labels,params.get('cat')))state.cat=params.get('cat')
+if(boards.includes(params.get('board')))state.board=params.get('board')
+if(Object.hasOwn(sorts,params.get('sort')))state.sort=params.get('sort')
+if(page==='flow'||page==='flow-list')state.view='场景合集'
+if(page==='list'||page==='flow-list')state.density='list'
+function syncURL(){
+ const list=state.density==='list'
+ const view=state.view==='场景合集'?(list?'flow-list':'flow'):(list?'list':'')
+ for(const [key,value] of Object.entries({q:state.query,flow:state.type,cat:state.cat,board:state.board,sort:state.sort,view})){
+  if(value)params.set(key,value)
+  else params.delete(key)
+ }
+ if(url.href!==location.href)history.replaceState(null,'',url)
+}
+function hotWords(){
+ const counts=new Map()
+ for(const x of items)for(const tag of new Set(x.tags))if(tag&&tag!=='周报')counts.set(tag,(counts.get(tag)||0)+1)
+ return ['周报',...[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)).slice(0,5)]
+}
+const byName=(a,b)=>a.name.localeCompare(b.name,'en')
+const compare={
+ downloads:(a,b)=>b.downloads-a.downloads||byName(a,b),
+ updated:(a,b)=>(b.updated||'').localeCompare(a.updated||''),
+ name:byName
+}
 const el=(tag,cls='',...children)=>{
  const node=document.createElement(tag)
  if(cls)node.className=cls
@@ -33,6 +66,8 @@ function external(label,url,cls=''){
 }
 function badge(x){return txt('pill',x)}
 const paths={
+ grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ list:'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12',
  search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
  tasks:'M9 5V3h6v4H9z M9 5H5v16h14V5h-4 M8 14l3 3 5-6',
  route:'M7 6h10a4 4 0 0 1 0 8H9a3 3 0 0 0 0 6h8 M4 3a3 3 0 1 0 .1 0 M15 17l3 3-3 3',
@@ -74,7 +109,7 @@ function waves(){
  return s
 }
 function icon(x){
- const type=x.name==='dev-rdk-router'?'route':x.name==='dev-progress-tracker'?'tasks':'cube'
+ const type=x.flow==='研发排障'?'route':x.flow==='运营协作'?'tasks':'cube'
  return div('icon '+type,glyph(type))
 }
 const modal=el('dialog','sheet')
@@ -200,6 +235,7 @@ function credit(x,full=false){
     row.append(link)
    }
   })
+  row.title=row.textContent
   return row
  }
  line.append(names('作者',x.authors))
@@ -255,6 +291,7 @@ function markdown(text){
  }
  return result
 }
+function version(x){return x.source==='raw'?'Raw · '+catalog.rev.slice(0,8):'Release · '+x.sha.slice(0,8)}
 function detail(x){
  const raw=el('details','raw',el('summary','','完整原文 · 含文件头'),el('pre','',x.text))
  show(x.title,'drawer',div('spread',txt('mono',x.name),source(x)),credit(x,true),el('p','lead',x.description),
@@ -262,7 +299,7 @@ function detail(x){
  el('h3','','使用示例 · Prompt'),el('blockquote','',x.prompt),verify(x),
  div('row',btn('复制安装命令',()=>command([x],true),'primary'),download(x)),
  el('h3','','文件与版本'),el('p','mono',x.file),el('p','mono','SHA-256  '+x.sha),
- div('names',badge(x.flow),badge(category(x)),...x.platform.map(badge),badge(x.downloads+' 次下载')),
+ div('names',badge(version(x)),badge(x.flow),badge(category(x)),...x.platform.map(badge),badge(x.downloads+' 次下载')),
  el('details','guide',el('summary','','阅读使用说明'),markdown(x.text.replace(/^\ufeff?---\r?\n[\s\S]*?\r?\n---\r?\n/,''))),raw)
 }
 function toggle(label,on,fn,cls='choice'){
@@ -278,62 +315,153 @@ function stat(v,k){return div('stat',el('b','',String(v)),txt('',k))}
 const search=el('input')
 search.type='search';search.placeholder='搜索技能、作者、贡献者、@账号或用途'
 search.setAttribute('aria-label','搜索能力')
+search.value=state.query
 search.addEventListener('input',()=>{state.query=search.value;render()})
+function focusSearch(){
+ search.focus({preventScroll:true})
+ search.scrollIntoView({block:'center'})
+}
 document.addEventListener('keydown',e=>{
- if(e.key==='/'&&!e.metaKey&&!e.ctrlKey&&!modal.open&&document.activeElement!==search){
-  e.preventDefault();search.focus()
+ if(e.key==='/'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!modal.open&&document.activeElement!==search){
+  e.preventDefault();closeMenus();focusSearch()
  }
 })
-const hot=div('hot',txt('','热门搜索'),...['周报','排障','Model Zoo','人时'].map(q=>btn(q,()=>{
- state.type='';search.value=state.query=q;renderFilters();render();search.focus()
+const hot=div('hot',txt('','热门搜索'),...hotWords().map(q=>btn(q,()=>{
+ search.value=state.query=q;render();focusSearch()
 })))
 const hero=el('section','hero',waves(),div('wrap center',
  el('h1','','RDK Skills 能力广场'),
  div('search',glyph('search'),search,el('kbd','','/')),hot,
- div('stats',stat(items.length,'全部能力'),stat(baseCount,'必装基线'),stat(catalog.totalDownloads,'累计下载')),
- div('metric',...(catalog.preview?[txt('preview','本地预览')]:[]),txt('','GitHub Release 下载次数 · 构建时快照'),txt('','Raw 下载不计数'))))
+ div('summary',div('stats',stat(items.length,'全部能力'),stat(baseCount,'必装基线'),stat(catalog.totalDownloads,'累计下载')),
+ div('metric',...(catalog.preview?[txt('preview','本地预览')]:[]),txt('','GitHub Release 下载次数 · 构建时快照'),txt('','Raw 下载不计数')))))
 const filter=div('filters'),toolsBar=div('picks'),grid=div('grid'),bar=div('batch'),result=el('output','count')
-const overview=el('main','wrap',div('toolbar spread',filter,div('toolrow',glyph('command'),txt('key','安装至'),toolsBar)),
- div('spread results',result,btn('全选结果',()=>{visible.forEach(x=>chosen.add(x));render()},'textlink')),grid)
+function dropdown(key,title,options){
+ const select=el('select',key)
+ select.setAttribute('aria-label',title)
+ for(const [value,label] of Object.entries(options)){
+  const option=el('option','',label)
+  option.value=value;select.append(option)
+ }
+ select.value=state[key]
+ select.addEventListener('change',()=>{state[key]=select.value;closeMenus();refreshResults()})
+ return select
+}
+const cat=dropdown('cat','类型',{'':'全部类型',...labels})
+const board=dropdown('board','适配板卡',{'':'全部板卡',...Object.fromEntries(boards.map(p=>[p,p]))})
+board.hidden=!boards.length
+const sort=dropdown('sort','排序',sorts)
+const density=div('density')
+for(const [key,label] of [['grid','网格'],['list','紧凑列表']]){
+ const b=btn(glyph(key),()=>{state.density=key;closeMenus();syncControls();revealResults()})
+ b.title=label;b.setAttribute('aria-label',label);b.value=key
+ density.append(b)
+}
+const facets=div('facets',cat,board,sort,density)
+const more=btn('筛选',()=>{toolMenu.open=false;setPanel(!facets.classList.contains('expanded'))},'more')
+more.setAttribute('aria-label','筛选、排序与视图')
+const toolLabel=txt('tool')
+const toolMenu=el('details','toolrow',el('summary','',glyph('command'),txt('key','安装至'),toolLabel),toolsBar)
+toolMenu.querySelector('summary').setAttribute('aria-label','切换安装工具')
+function setPanel(open){
+ facets.classList.toggle('expanded',open)
+ more.setAttribute('aria-expanded',String(open))
+}
+function closeMenus(){toolMenu.open=false;setPanel(false)}
+document.addEventListener('click',e=>{
+ if(!toolMenu.contains(e.target))toolMenu.open=false
+ if(!facets.contains(e.target)&&!more.contains(e.target))setPanel(false)
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!modal.open){
+  if(toolMenu.open)toolMenu.querySelector('summary').focus()
+  if(facets.classList.contains('expanded'))more.focus()
+  closeMenus()
+ }
+})
+const resetButton=btn('重置筛选',reset,'reset-filters')
+const toolbar=div('toolbar',filter,more,facets,toolMenu)
+filter.setAttribute('aria-label','按场景筛选，可横向滚动')
+filter.setAttribute('role','group')
+const overview=el('main','wrap',toolbar,
+ div('spread results',result,div('row',btn('全选结果',()=>{visible.forEach(x=>chosen.add(x));render()},'textlink'),resetButton)),grid)
 document.body.prepend(head,hero,overview,bar,modal)
 document.body.append(el('footer','wrap spread',txt('','D-Robotics · DevSucceed Skills'),txt('','必装基线依据 always_link 标记'),
  external('构建于 '+time+' UTC · '+catalog.rev.slice(0,8)+' ↗',repo+'/commit/'+catalog.rev)))
 let visible=[]
 function toolButtons(){
+ toolLabel.textContent=state.tool
  toolsBar.replaceChildren(...Object.keys(tools).map(t=>toggle(t,t===state.tool,()=>{
-  state.tool=t;toolButtons();batch();toolsBar.querySelector('[aria-pressed=true]').focus()
+  state.tool=t;toolButtons();batch();toolMenu.open=false;toolMenu.querySelector('summary').focus()
  })))
 }
-function renderFilters(){
+// Keep sticky controls in place but reveal the first match after a deep scroll.
+function refreshResults(){render();revealResults()}
+function revealResults(){
+ if(toolbar.getBoundingClientRect().top<=0)overview.scrollIntoView({block:'start'})
+}
+function renderFilters(matches){
  views.replaceChildren(...['能力广场','场景合集'].map(v=>toggle(v,v===state.view,()=>{
-  state.view=v;renderFilters();render();views.querySelector('[aria-pressed=true]').focus()
+  state.view=v;render();views.querySelector('[aria-pressed=true]').focus()
  },'tab')))
+ const counts=new Map()
+ for(const x of matches)counts.set(x.flow,(counts.get(x.flow)||0)+1)
+ const totals=[matches.length,matches.filter(x=>x.baseline).length,...groups.map(f=>counts.get(f)||0)]
  filter.replaceChildren(...['全部','必装基线',...groups].map((label,i)=>{
   const value=i?label:''
-  return toggle(label,state.type===value,()=>{
-   state.type=value;renderFilters();render();filter.querySelector('[aria-pressed=true]').focus()
+  const choice=toggle(label,state.type===value,()=>{
+   state.type=value;refreshResults();filter.querySelector('[aria-pressed=true]').focus({preventScroll:true})
   })
+  choice.append(txt('number',String(totals[i])))
+  return choice
  }))
+ const active=filter.querySelector('[aria-pressed=true]')
+ if(active.offsetLeft<filter.scrollLeft||active.offsetLeft+active.offsetWidth>filter.scrollLeft+filter.clientWidth){
+  filter.scrollLeft=active.offsetLeft-(filter.clientWidth-active.offsetWidth)/2
+ }
 }
 function reset(){
- search.value=state.query=state.type=''
- renderFilters();render();search.focus()
+ Object.assign(state,defaults)
+ search.value=cat.value=board.value=sort.value=''
+ closeMenus();render();focusSearch()
 }
 const summaries={
  'dev-progress-tracker':'把零散进展整理成周报，汇总活动投入与人时，跟踪待办和逾期事项。',
+ 'dev-rdk-doc-jira-helper':'把手册报错、截图和反馈整理成 Jira 工单，查重并生成本地复查页，审核后再提单。',
  'dev-rdk-router':'根据 RDK 问题选择排障路径，定位设备、模型部署与开发文档中的相关线索。'
 }
 function card(x){
  const pick=el('input')
  pick.type='checkbox';pick.checked=chosen.has(x)
  pick.setAttribute('aria-label','选择 '+x.title)
- const title=el('h3','row',btn(x.title,()=>detail(x),'name'))
+ const name=btn(x.title,()=>detail(x),'name')
+ name.title=x.title
+ const title=el('h3','row',name)
  if(x.baseline)title.append(txt('pill required','必装'))
- const c=el('article','card',div('headrow',icon(x),div('heading',title,txt('mono',x.name)),pick),
- el('p','desc',Object.hasOwn(summaries,x.name)?summaries[x.name]:x.description),
- div('names',...x.tags.map(badge)),
- div('trail spread',div('row',glyph('down'),txt('',x.downloads+' 次下载')),txt('mono',x.source==='raw'?'Raw · '+catalog.rev.slice(0,8):'Release · '+x.sha.slice(0,8))),
- credit(x),div('actions',btn('查看详情',()=>detail(x),'textlink'),download(x),btn('复制安装命令',()=>command([x],true),'primary')))
+ const slug=txt('mono',x.name)
+ slug.title=x.name
+ const tags=div('names')
+ for(const tag of x.tags.slice(0,3)){
+  const chip=btn(tag,()=>{
+   const terms=new Set(state.query.toLowerCase().split(/\s+/))
+   if(!tag.toLowerCase().split(/\s+/).every(q=>terms.has(q))){
+    search.value=state.query=[state.query.trim(),tag].filter(Boolean).join(' ')
+   }
+   closeMenus();render();focusSearch()
+  },'pill')
+  chip.title='筛选 '+tag
+  tags.append(chip)
+ }
+ if(x.tags.length>3){
+  const moreTags=btn('+'+(x.tags.length-3),()=>detail(x),'pill extra')
+  moreTags.title=x.tags.slice(3).join('、')
+  tags.append(moreTags)
+ }
+ const trail=div('trail',glyph('down'),txt('',x.downloads+' 次下载'))
+ trail.title=version(x)
+ const c=el('article','card',div('headrow',icon(x),div('heading',title,slug),pick),
+ el('p','desc',Object.hasOwn(summaries,x.name)?summaries[x.name]:x.description),tags,
+ div('meta',trail,credit(x)),
+ div('actions',btn('查看详情',()=>detail(x),'textlink'),download(x),btn('复制安装命令',()=>command([x],true),'primary')))
  c.querySelector('.actions .textlink').append(glyph('arrow'))
  c.querySelector('.primary').prepend(glyph('copy'))
  c.classList.toggle('selected',pick.checked)
@@ -344,17 +472,40 @@ function batch(){
  bar.hidden=!chosen.size
  bar.replaceChildren(div('wrap spread',div('chosen',txt('','已选 '+chosen.size+' 项'),...Array.from(chosen,x=>btn(x.title+' ×',()=>{chosen.delete(x);render()},'remove'))),div('row',btn('清空',()=>{chosen.clear();render()},'reset'),btn('批量安装 · '+state.tool,()=>command([...chosen]),'primary'))))
 }
+function searchable(x){
+ return [x.name,x.title,x.file,x.category,category(x),x.description,x.flow,x.baseline?'必装基线':'',
+  Object.hasOwn(summaries,x.name)?summaries[x.name]:'',...x.tags,...x.platform,
+  ...[...x.authors,...x.contributors,...x.maintainers].flatMap(a=>[a.name,a.handle?'@'+a.handle:''])].join(' ').toLowerCase()
+}
+const index=new Map(items.map(x=>[x,searchable(x)]))
+function syncControls(){
+ resetButton.hidden=Object.keys(defaults).every(key=>state[key]===defaults[key])
+ more.classList.toggle('active',!!(state.cat||state.board||state.sort||state.density==='list'))
+ grid.classList.toggle('list-mode',state.density==='list')
+ for(const b of density.children)b.setAttribute('aria-pressed',String(state.density===b.value))
+ syncURL()
+}
 function render(){
- const terms=state.query.toLowerCase().trim().split(/\s+/)
- visible=items.filter(x=>(!state.type||(state.type==='必装基线'?x.baseline:state.type===x.flow))&&terms.every(q=>[x.name,x.title,x.file,x.category,category(x),x.description,x.flow,x.baseline?'必装基线':'',Object.hasOwn(summaries,x.name)?summaries[x.name]:'',...x.tags,...x.platform,...[...x.authors,...x.contributors,...x.maintainers].flatMap(a=>[a.name,a.handle?'@'+a.handle:''])].join(' ').toLowerCase().includes(q)))
- result.textContent='找到 '+visible.length+' 项能力'
+ const terms=state.query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+ const matches=items.filter(x=>(!state.cat||x.category===state.cat)&&(!state.board||x.platform.includes(state.board))
+  &&terms.every(q=>(index.get(x)??searchable(x)).includes(q)))
+ renderFilters(matches)
+ visible=matches.filter(x=>!state.type||(state.type==='必装基线'?x.baseline:state.type===x.flow))
+ if(state.sort)visible.sort(compare[state.sort])
+ result.textContent='找到 '+visible.length+' / '+items.length+' 项能力'
+ syncControls()
  grid.replaceChildren()
  if(!visible.length)grid.append(div('empty',el('h3','','没有匹配的能力'),btn('清除筛选条件',reset,'outline')))
  else if(state.view==='能力广场')grid.append(...visible.map(card))
- else for(const f of new Set(visible.map(x=>x.flow))){
-  const list=visible.filter(x=>x.flow===f)
-  grid.append(el('section','flow',el('h2','',f+'  ·  '+list.length),...list.map(card)))
+ else{
+  const flows=new Map()
+  for(const x of visible){
+   if(!flows.has(x.flow))flows.set(x.flow,[])
+   flows.get(x.flow).push(x)
+  }
+  for(const [f,list] of flows)grid.append(el('section','flow',el('h2','',f,txt('number',String(list.length))),
+   div('flow-grid',...list.map(card))))
  }
  batch()
 }
-toolButtons();renderFilters();render()
+closeMenus();toolButtons();render()

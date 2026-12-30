@@ -88,3 +88,45 @@ test('project URL path and symlink to checker and builder',t=>{
  add(copy,'dev-simple')
  execFileSync(process.execPath,[path.join(copy,'scripts/check-skills.mjs')],{cwd:copy,env:{PATH:process.env.PATH,HOME:dir},stdio:'pipe'})
 })
+
+test('v2.2 catalog keeps all facets and stable source order at 100+ entries',t=>{
+ const dir=tmp(),out=path.join(dir,'dist')
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ for(let i=0;i<101;i++){
+  const name='dev-sample-'+String(i).padStart(3,'0')
+  const fields=['说明','workflow: 场景'+(i%9),'triggers: [排障, Model Zoo, </script>, 标记'+i+']']
+  if(i%2)fields.push('platforms: [RDK-X5, RDK-S100]')
+  add(dir,name,sample(name,fields.join('\n')),i%2?'domain':'core')
+ }
+ const data=build(dir,rev,out)
+ assert.equal(data.items.length,101)
+ assert.equal(new Set(data.items.map(x=>x.flow)).size,9)
+ assert.deepEqual(data.items[0].platform,['未限定'])
+ assert.deepEqual(data.items.at(-1).platform,['RDK-X5','RDK-S100'])
+ assert.deepEqual(data.items.at(-1).tags,['排障','Model Zoo','</script>','标记99'])
+ assert.deepEqual(JSON.parse(read(path.join(out,'catalog.json'))),data)
+ const html=read(path.join(out,'index.html'))
+ assert.equal(html.match(/<\/script>/gi).length,1)
+ const embedded=html.split('const catalog=')[1].split(', installer=')[0]
+ assert.deepEqual(JSON.parse(embedded),data)
+})
+test('v2.2 real build contains only the catalog and a single exact-policy page',t=>{
+ const dir=tmp()
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+ build(root,rev,dir)
+ assert.deepEqual(fs.readdirSync(dir).sort(),['catalog.json','index.html'])
+ const html=read(path.join(dir,'index.html'))
+ const digest=tag=>hash(html.split('<'+tag+'>')[1].split('</'+tag+'>')[0],'base64')
+ assert.equal(html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1],
+  "default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'sha256-"+digest('style')+"'; script-src 'sha256-"+digest('script')+"'")
+ const app=read(path.join(root,'portal','app.js'))
+ assert.doesNotMatch(app,/innerHTML|outerHTML|insertAdjacentHTML|\beval\s*\(|\bon\w+\s*=|\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon/)
+})
+test('v2.2 grid capacity matches the viewport contract and keeps empty tracks',()=>{
+ const css=read(path.join(root,'portal','style.css')).replace(/\s+/g,'')
+ assert(css.includes('.wrap{width:min(1580px,94%);margin-inline:auto}'))
+ assert(css.includes('.grid,.flow-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:14px}'))
+ assert.doesNotMatch(css,/auto-fit|100vw/)
+ const capacity=w=>Math.max(1,Math.floor((Math.min(1580,.94*w)+14)/314))
+ assert.deepEqual([1920,1440,1280,1024,768,390,320].map(capacity),[5,4,3,3,2,1,1])
+})
