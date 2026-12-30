@@ -24,6 +24,27 @@ owner: "@DevSucceed"
 
 可选定时检查默认关闭。安装后选定工具和技能，在折叠区勾选需要跟踪的公开技能，再复制对应系统配置。每个工具仅一份配置，按当地时间每日 09:15 尝试运行。仅从公开目录读取所选条目的更新信息，强制校验名称、路径、Release 地址和完整摘要。已有文件摘要相同则跳过，目录缺失则停止。信任边界为仓库的公开 Pages 目录和对应 GitHub Release，摘要不能替代独立签名。不会运行下载的内容。保留同一区域的一行卸载命令，执行后保留技能、备份及无关配置。修改名单时先卸载旧任务。
 
+## 浏览与检索
+
+广场与场景合集共用卡片。默认按目录原序排列，桌面可切换紧凑列表，低于 768px 时列表按单列卡片显示。滚过标题区后，按 `/` 回到搜索框。窄屏可横滑场景栏，从“筛选”展开类型、板卡、排序和视图。
+
+- 搜索按空白分词，所有词和已选场景、类型、板卡须同时匹配。点卡片标签会追加检索词，点 `+N` 可在详情中查看全部标签。热搜首项为“周报”，其后按包含该标签的能力数排序，同数沿用首次出现顺序。
+- 胶囊显示搜索、类型和板卡条件下各场景的可选数量。板卡只收录目录显式列出的值，忽略“未限定”。未列出具体板卡时隐藏这一筛选项。
+- 下载量降序，同数按技能目录名升序。最近更新按日期降序，缺失日期排在最后。名称排序使用技能目录名。重置筛选会清空检索条件并恢复默认排序和网格，保留当前广场或合集页、已勾选项和安装工具。
+- 地址栏用 `q`、`flow`、`cat`、`board`、`sort`、`view` 保存检索状态，默认值省略。排序值为 `downloads`、`updated` 或 `name`。视图值为 `list`、`flow` 或 `flow-list`。例如 `?cat=domain&board=RDK-X5&view=list#catalog`。分享前请检查检索词，勾选项和安装工具不会写入链接。
+
 ## 本地验收
 
-在临时用户目录运行 `node --test`、`python3 -I portal/test_install.py` 和 `node portal/build.mjs`。如已有符合 Release 结构的只读元数据数组，可运行 `node portal/build.mjs assets.json --preview` 生成带本地预览提示的快照。将 dist 两个文件复制到本地静态服务的 rdk-skills 子目录，再按工作流调用 `node portal/browser.mjs 'http://127.0.0.1:8961/rdk-skills/#catalog' 截图目录`。测试只核对链接，不点击下载。
+在完整克隆根目录使用临时用户目录，依次运行下列命令。构建只写入 `dist/index.html` 与 `dist/catalog.json`。已有符合 Release 结构的只读元数据数组时，可用 `node portal/build.mjs assets.json --preview` 生成带本地预览提示的快照。
+
+```sh
+node scripts/check-skills.mjs
+node --test
+python3 -I portal/test_install.py
+node portal/build.mjs
+node portal/browser.mjs
+```
+
+浏览器测试需要本机 Chrome，默认仅在回环地址的随机端口提供页面。先检查真实构建，再在临时目录生成 24 项压测目录，退出时清除。示例条目、作者和下载量仅用于测试。检查 1920、1440、1280、1024、768、390、320 七档视口，验证布局、组合筛选、四种排序、刷新恢复、五端安装与复制。测试不点击下载，不执行安装命令。
+
+另可运行 `node portal/browser.mjs '' 截图目录` 输出七张 2× PNG。沿用工作流时，将两份构建文件放到本地静态服务的 `rdk-skills/` 下，运行 `node portal/browser.mjs 'http://127.0.0.1:8961/rdk-skills/#catalog' 截图目录`。截图目录应放在仓库外。
