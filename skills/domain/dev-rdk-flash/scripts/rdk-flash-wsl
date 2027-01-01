@@ -1,0 +1,12 @@
+#!/bin/sh
+# The Windows worker owns COM, USB and Mijia. The WSL frontend keeps local paths and local checks.
+set -eu
+here=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+if [ -n "${RDK_POWER_PYTHON:-}" ]; then
+    case "$RDK_POWER_PYTHON" in
+        /*) export WSLENV="${WSLENV:+$WSLENV:}RDK_POWER_PYTHON/p" ;;
+        *) echo 'RDK_POWER_PYTHON must be an absolute WSL path to python.exe' >&2; exit 2 ;;
+    esac
+fi
+if [ "$#" -eq 0 ]; then set -- list; fi
+exec python3 -I -B -u -X utf8 "$here/rdk_flash.py" "$@"

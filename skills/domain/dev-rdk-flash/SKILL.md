@@ -14,7 +14,14 @@ triggers: ["X5 烧录", "SD 卡", "UMS", "U-Boot", "Fastboot", "串口验证"]
 
 # RDK X5 自动烧录与启动验证
 
-在 Windows 控制机上，通过米家独立供电口、调试串口和 USB 数据线自动操作。主机直接写入和回读，板上无需安装服务。默认预演。**允许重启不等于允许覆盖 SD 卡。** 只验证重启和映射时，省略所有镜像参数。禁止通过其他插座或整组开关兜底。
+在 Windows 或 WSL Ubuntu 上，通过米家独立供电口、调试串口和 USB 数据线自动操作。主机直接写入和回读，板上无需安装服务。默认预演。**允许重启不等于允许覆盖 SD 卡。** 只验证重启和映射时，省略所有镜像参数。禁止通过其他插座或整组开关兜底。
+
+## 平台入口
+
+- Windows 保留 `python -I -B -X utf8 scripts/rdk_flash.py`。
+- WSL Ubuntu 配置后使用 `sh scripts/rdk-flash-wsl`，子命令与 Windows 相同。COM 串口、米家和 UMS 在 Windows 侧统一操作，镜像检查和预演可在 Ubuntu 本地执行。
+- 原生 Linux 与 macOS 保留 `list`、`probe`、`boot`、`image`、`plan` 和 `auto` 预演。实机自动重启、映射和写入尚未开放。macOS 待真机测试。
+- 首次配置 WSL、核对平台能力或准备 Mac 测试时读 [跨平台验证](references/platforms.md)。
 
 ## 配置一次
 

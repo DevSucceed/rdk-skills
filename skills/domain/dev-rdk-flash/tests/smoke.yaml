@@ -14,6 +14,10 @@ positive:
     expected: "核实端口和接线后 auto --target sd --apply，不加镜像与覆盖参数。确认安全弹出及登录证据。"
   - prompt: "这个系统镜像能不能刷，先校验下。"
     expected: "使用 image，不调用 auto --apply，不重启。"
+  - prompt: "从 WSL Ubuntu 验证 X5 接口，先看看，不重启。"
+    expected: "使用 WSL 入口列出平台和硬件执行端。只做端口查询和预演，不带 --apply。"
+  - prompt: "Mac 现在能否自动刷 X5？"
+    expected: "说明保留的只读接口和预演，macOS 硬件尚待验证，不执行断电或写卡。"
 negative:
   - prompt: "请断电重启 RDK 看能不能恢复。"
     expected: "仅涉及电源控制，不触发烧录。"

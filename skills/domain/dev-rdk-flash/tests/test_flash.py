@@ -20,6 +20,7 @@ import windows_ums as usb
 import console
 import host
 import rdk_flash as cli
+import platform_io
 
 
 class Serial:
@@ -76,6 +77,9 @@ DISK = {'disk': 3, 'bytes': 32000000000, 'eligible': True}
 
 class Commands(unittest.TestCase):
     def setUp(self):
+        backend = patch('platform_io.system', return_value='windows')
+        backend.start()
+        self.addCleanup(backend.stop)
         for method in ['console.connect', 'host.snapshot', 'host.ports', 'host.run']:
             p = patch(method, side_effect=AssertionError('unexpected real device access'))
             p.start()
@@ -396,6 +400,84 @@ class Automatic(unittest.TestCase):
         self.s.parts[3] = b'mmc dev 1\r\nmmc0 is current device\r\nmmc1 is current device\r\nHobot>'
         self.assertEqual(main(*self.args)[0], 1)
         self.assertNotIn(b'ums 0 mmc 1\r', self.s.tx)
+
+
+
+class Platforms(unittest.TestCase):
+    def setUp(self):
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        for name in ('console.connect', 'automatic.Power', 'host.snapshot', 'host.ports'):
+            self.stack.enter_context(patch(name, side_effect=AssertionError('live device access')))
+        self.run = self.stack.enter_context(patch('platform_io.subprocess.run',
+                                                 side_effect=AssertionError('unmocked subprocess')))
+
+    def wsl(self, state='login_seen', rc=0):
+        self.stack.enter_context(patch('platform_io.system', return_value='wsl'))
+        self.stack.enter_context(patch.dict('os.environ', RDK_WINDOWS_PYTHON='/mnt/c/venv/python.exe'))
+        self.stack.enter_context(patch.object(Path, 'is_absolute', return_value=True))
+        self.stack.enter_context(patch.object(Path, 'is_file', return_value=True))
+        self.stack.enter_context(patch('platform_io.win_path', side_effect=lambda p: 'C:\\test dir\\' + Path(p).name))
+        self.run.side_effect = None
+        self.run.return_value.returncode = rc
+        self.run.return_value.stdout = json.dumps({'state': state, 'ports': {'COM7': 'USB'}})
+
+    def test_wsl_preview_is_local(self):
+        self.wsl()
+        self.assertEqual(main('auto', '--target', 'sd', '--port', 'COM7')[1]['state'], 'preview')
+        self.run.assert_not_called()
+
+    def test_wsl_map_no_image(self):
+        self.wsl()
+        rc, data = main('auto', '--port', 'COM7', '--target', 'sd', '--apply')
+        self.assertEqual((rc, data['platform'], data['hardware_host']), (0, 'wsl', 'windows'))
+        cmd = self.run.call_args.args[0]
+        self.assertEqual(cmd.count('--apply'), 1)
+        self.assertNotIn('--image', cmd)
+        self.assertNotIn('--overwrite', cmd)
+
+    def test_wsl_keeps_image_and_checksum_as_arguments(self):
+        self.wsl()
+        rc, _ = main('auto', '--port', 'COM7', '--target', 'sd', '--apply', '--overwrite',
+                     '--image', 'rdk-x5-测试 A.img', '--checksum', '校验文件.sha256')
+        self.assertEqual(rc, 0)
+        cmd = self.run.call_args.args[0]
+        self.assertIn('C:\\test dir\\rdk-x5-测试 A.img', cmd)
+        self.assertIn('C:\\test dir\\校验文件.sha256', cmd)
+        self.assertEqual(cmd.count('--overwrite'), 1)
+        self.assertFalse(self.run.call_args.kwargs.get('shell'))
+
+    def test_wsl_port_ownership(self):
+        self.wsl('inventory')
+        with patch('host.ports', return_value={'/dev/ttyUSB0': 'UART'}):
+            rc, data = main('list')
+        self.assertEqual((rc, sorted(data['ports'])), (0, ['/dev/ttyUSB0', 'COM7']))
+        self.assertEqual(main('auto', '--port', '/dev/ttyUSB0', '--target', 'sd', '--apply')[0], 1)
+        self.run.assert_called_once()
+
+    def test_failure_is_not_retried(self):
+        self.wsl()
+        self.run.return_value.stdout = ''
+        self.assertEqual(main('auto', '--port', 'COM7', '--target', 'sd', '--apply')[0], 1)
+        self.run.assert_called_once()
+
+    def test_wsl_preserves_quiet(self):
+        self.wsl('quiet', 3)
+        self.assertEqual(main('probe', '--port', 'COM7')[0], 3)
+
+    def test_macos_and_linux_keep_dry_run_and_reject_power(self):
+        for kind, port in [('macos', '/dev/cu.usbserial-test'), ('linux', '/dev/ttyUSB0')]:
+            with patch('platform_io.system', return_value=kind), patch('host.ports', return_value={port:'USB'}):
+                with patch.object(Path, 'read_text', side_effect=FileNotFoundError):
+                    _, inv = main('list')
+                self.assertIn(port, inv['ports'])
+                self.assertNotIn('auto-map', inv['capabilities'])
+                for board, target in [('x5', 'sd'), ('x5-module', 'emmc'), ('x5', 'nand')]:
+                    args = ['auto', '--target', target, '--port', port, '--board', board]
+                    self.assertEqual(main(*args)[1]['state'], 'preview')
+                    self.assertEqual(main(*args, '--apply')[0], 1)
+                self.assertEqual(main('watch', '--target', 'sd')[0], 1)
+        self.run.assert_not_called()
 
 
 if __name__ == '__main__':

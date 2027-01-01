@@ -1,5 +1,7 @@
 # X5 自动写卡与恢复
 
+Windows 直接使用下列命令。WSL 先按 [平台说明](platforms.md) 配置，再把命令前缀换成 `sh scripts/rdk-flash-wsl`。需要实际写入时，Windows 执行进程须具备管理员权限，WSL 内的 root 权限不能替代它。
+
 ## 准备镜像
 
 查阅 [X5 官方手册](https://developer.d-robotics.cc/rdk_x_doc/RDK/quick-start-system-burn-burn-sd-card) 并从 [官方镜像目录](https://archive.d-robotics.cc/downloads/os_images/rdk_x5/) 取所选版本的 Desktop 或 Server 镜像和对应校验文件。保留文件名，镜像应以 `rdk-x5-` 开头。标准 X5 建议至少 16 GB Micro SD，实际容量必须容纳解压后的镜像。

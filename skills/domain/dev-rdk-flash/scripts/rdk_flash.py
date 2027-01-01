@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host
 import console
 import automatic
+import platform_io
 
 LABELS = {'sd': 'Micro SD', 'emmc': 'eMMC', 'nand': 'NAND / miniboot'}
 
@@ -74,7 +75,7 @@ def inventory(board):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     disks = None
-    if sys.platform == 'win32':
+    if platform_io.system() == 'windows':
         try:
             disks = list(host.usb_disks().values())
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
@@ -108,6 +109,7 @@ def execute(a):
 
 def display(r):
     if r['state'] == 'inventory':
+        print('运行环境', r['platform'], '· 硬件执行端', r.get('hardware_host', '只读与预演'))
         print(f'板型 {r["board"]}  ·  调试串口 {r["baud"]} 8N1  ·  无流控')
         print('串口', ' / '.join(f'{k} {v}' for k, v in r['ports'].items()) or '未发现')
         print('米家供电 Skill', '已定位' if r['power_skill'] else '未定位', '· 本机绑定', r['bound_channel'] or '未配置')
@@ -119,8 +121,11 @@ def display(r):
             print(f'{item["target"]:7} {item["medium"]:20} {item["command"]:16} {item["expect"]}')
         print('只读操作    probe --port 串口名  /  image 镜像路径  /  boot --port 串口名')
         print('仅预演      plan --target sd     /  auto --port 串口名 --target sd')
-        print('保留数据    auto --port 串口名 --target sd --apply  （将重启并验证映射）')
-        print('只看新增    watch --target sd')
+        if 'auto-map' in r['capabilities']:
+            print('保留数据    auto --port 串口名 --target sd --apply  （将重启并验证映射）')
+            print('只看新增    watch --target sd')
+        else:
+            print('当前只支持串口监听、镜像检查与预演。未启用断电或写盘。')
         return
     if r['state'] == 'quiet':
         print('串口打开成功，静默。无法据此判断系统是否启动。')
@@ -136,7 +141,8 @@ def main(argv=None):
         p.error('参数重复。请只指定一个板型、端口和目标。')
     args = p.parse_args(argv)
     try:
-        result = execute(args)
+        routed = platform_io.route(args)
+        result = platform_io.describe(args, execute(args) if routed is None else routed)
     except KeyboardInterrupt:
         result = {'state': 'interrupted', 'note': '已停止。请人工检查板端模式，未自动重试。'}
     except ImportError:
