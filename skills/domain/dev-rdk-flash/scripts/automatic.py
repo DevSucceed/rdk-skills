@@ -14,6 +14,7 @@ import host
 from power_bridge import Power
 import windows_ums as usb
 from windows_ums import require
+from board_profiles import x5_profile
 
 BLOCK = 4 * 1024 * 1024
 
@@ -112,14 +113,14 @@ def transfer(prepared, disk, evidence=None):
 
 def workflow(a, progress):
     """Never take a disk number or power-device id from CLI input."""
+    mode = x5_profile(a.board).mode(a.target)
     writing = bool(a.image)
-    require(a.target != 'emmc' or a.board == 'x5-module', 'eMMC 只适用于 X5 Module。')
     if a.overwrite != writing or (a.checksum and not writing):
         raise ValueError('写入需要同时指定 --image 和 --overwrite。不写入请省略两者。')
-    require(not writing or a.target == 'sd', '镜像写入仅支持 SD 卡。')
+    require(not writing or mode.writable, '镜像写入仅支持 SD 卡。')
     if not a.apply:
         return {'state': 'preview', 'port': a.port, 'board': a.board, 'channel': a.channel,
-                'target': a.target, 'command': console.COMMANDS[a.target], 'will_overwrite': writing,
+                'target': a.target, 'command': mode.command, 'will_overwrite': writing,
                 'note': '预演。未打开串口、重启或写入。'}
     require(sys.platform == 'win32', '自动流程使用 Windows 的设备枚举和安全移除接口。')
     result = a.evidence = {'target': a.target, 'written': 0, 'verified_bytes': 0}

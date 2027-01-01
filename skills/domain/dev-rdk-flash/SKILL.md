@@ -1,6 +1,6 @@
 ---
 name: dev-rdk-flash
-description: "Use when 用户要用米家电源和串口自动烧录 RDK X5、验证 SD 卡在板映射、检查调试串口、校验系统镜像和确认烧录后启动，或在 U-Boot 进入 eMMC UMS、NAND Fastboot。仅电源通断、软件安装不用。"
+description: "Use when 用户要用米家电源和串口自动烧录 RDK X5、验证 SD 卡映射、检查串口、核对镜像和启动结果，或在 U-Boot 进入 eMMC UMS、NAND Fastboot。S100、S600 仅查询接口状态，尚未接入烧录。仅电源通断、软件安装不用。"
 owner: "@DevSucceed"
 scope: l2-internal
 always_link: false
@@ -15,6 +15,19 @@ triggers: ["X5 烧录", "SD 卡", "UMS", "U-Boot", "Fastboot", "串口验证"]
 # RDK X5 自动烧录与启动验证
 
 在 Windows 或 WSL Ubuntu 上，通过米家独立供电口、调试串口和 USB 数据线自动操作。主机直接写入和回读，板上无需安装服务。默认预演。**允许重启不等于允许覆盖 SD 卡。** 只验证重启和映射时，省略所有镜像参数。禁止通过其他插座或整组开关兜底。
+
+## 板型入口
+
+运行 `python -I -B scripts/rdk_flash.py boards` 查看板型、介质和接入状态。需要机器可读结果时使用 `--json boards`。旧命令省略板型时默认 X5，执行前必须核对用户的实际板型。
+
+| 板型 | 查询方式 | 当前范围 |
+| --- | --- | --- |
+| X5 | `list --board x5` | SD 卡映射、写入与回读，NAND 进入 Fastboot |
+| X5 Module | `list --board x5-module` | 另有 eMMC 映射入口，Module 待实机验证 |
+| S100 | `list --board s100` | 仅查询预留状态 |
+| S600 | `list --board s600` | 仅查询预留状态 |
+
+收到 S100 或 S600 请求时，只报告当前接入状态。不能删掉板型参数再试，也不能用 X5 的电源、波特率、介质编号或启动脚本代替。后续扩展见 [板型接入说明](references/boards.md)。
 
 ## 平台入口
 

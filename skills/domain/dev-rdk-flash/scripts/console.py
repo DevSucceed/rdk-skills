@@ -1,9 +1,11 @@
 """Never send an empty line (U-Boot may repeat a command)."""
 import re
 import time
+from board_profiles import BOARDS, x5_profile
 
-RATES = {'x5': 115200, 'x5-module': 921600}
-COMMANDS = {'sd': 'ums 0 mmc 1', 'emmc': 'ums 0 mmc 0', 'nand': 'fastboot 0'}
+# Backwards-compatible X5 views. Never infer parameters for a different family.
+RATES = {k: b.baud for k, b in BOARDS.items() if b.driver == 'x5'}
+COMMANDS = {m.target: m.command for m in x5_profile('x5-module').modes}
 BANNER = r'(?m)^U-Boot\s+20[0-9]{2}\.'
 PROMPT = r'(?m)^(?:=>|Hobot>)[ \t]*\Z'
 COUNTDOWN = r'(?m)^(?:Hit any key to stop autoboot[ \t]*:[ \t]*|Hit <SPACE> key to stop autoboot in[ \t]+)[1-9]\d*s?[ \t]*\n?\Z'
@@ -12,11 +14,12 @@ LOGIN = r'(?m)^(?:[\w.-]+[ \t]+)?login:[ \t]*$'
 
 
 def connect(port, board):
+    profile = x5_profile(board)
     import serial
     from host import ports
     if port not in ports():
         raise ValueError('串口未被枚举，请先运行 list 核对。')
-    s = serial.Serial(port=None, baudrate=RATES[board], timeout=0.12, write_timeout=1,
+    s = serial.Serial(port=None, baudrate=profile.baud, timeout=0.12, write_timeout=1,
                       bytesize=8, parity='N', stopbits=1, xonxoff=False, rtscts=False, dsrdtr=False)
     s.port = port
     s.rts = s.dtr = False
@@ -93,22 +96,23 @@ def query(s, cmd):
 
 def enter_mode(s, board, target, seconds, future=None):
     """Watch a fresh boot. No reboot, erase, flash, or retry."""
-    if target == 'emmc' and board != 'x5-module':
-        raise ValueError('标准 X5 不选择 eMMC。')
-    command = COMMANDS[target]
+    profile = x5_profile(board)
+    mode = profile.mode(target)
+    command = mode.command
     lines = until(s, COUNTDOWN, seconds, future)
     starts = list(re.finditer(BANNER, lines))
     current = lines[starts[-1].start():] if starts else ''
     names = re.findall(r'(?im)^Model:[ \t]*(.*?)[ \t]*$', current)
-    suffix = r'[ _-]+Module' if board == 'x5-module' else ''
-    if len(names) != 1 or not re.fullmatch(r'(?:Horizon|RDK|D-Robotics) X5' + suffix, names[0], re.I):
+    if len(names) != 1 or not re.fullmatch(profile.model_pattern, names[0], re.I):
         raise RuntimeError('本次启动未确认预期 X5 板型，不中断启动。')
     send(s, b' ')
     until(s, PROMPT, 5)
     if future is not None:
         future.result()
     if target != 'nand':
-        index = 1 if target == 'sd' else 0
+        index = mode.mmc_index
+        if index is None:
+            raise ValueError('未配置 MMC 编号。')
         listing = query(s, 'mmc list')
         if not re.search(rf'(?m):\s*{index}(?:\s|$|\()', listing):
             raise RuntimeError('目标 MMC 编号未列出，保持在 U-Boot。')

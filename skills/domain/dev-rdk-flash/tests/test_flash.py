@@ -403,6 +403,65 @@ class Automatic(unittest.TestCase):
 
 
 
+class BoardRegistry(unittest.TestCase):
+    def setUp(self):
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        for name in ('platform_io.route', 'platform_io.subprocess.run', 'automatic.Power',
+                     'console.connect', 'host.ports', 'host.usb_disks', 'host.image_check'):
+            self.stack.enter_context(patch(name, side_effect=AssertionError('unexpected I/O ' + name)))
+
+    def test_board_list_separates_available_and_reserved(self):
+        rc, data = main('boards')
+        self.assertEqual(rc, 0)
+        rows = {x['board']: x for x in data['boards']}
+        self.assertEqual(rows['x5']['targets'], ['sd', 'nand'])
+        self.assertEqual(rows['x5-module']['targets'], ['sd', 'emmc', 'nand'])
+        self.assertEqual(rows['x5']['write_targets'], ['sd'])
+        for key in ('s100', 's600'):
+            self.assertEqual(rows[key]['status'], 'reserved')
+            self.assertIsNone(rows[key]['baud'])
+            self.assertEqual(rows[key]['targets'] + rows[key]['write_targets'], [])
+
+    def test_reserved_aliases(self):
+        for name in ('S100', 'RDK-S100', 'S600', 'rdk-s600'):
+            rc, row = main('list', '--board', name)
+            self.assertEqual((rc, row['state'], row['modes']), (0, 'reserved', []))
+            self.assertEqual(row['capabilities'], ['list'])
+            self.assertNotIn('command', row)
+
+    def test_reserved_stop_before_platform_or_power(self):
+        for key in ('s100', 's600'):
+            for action, args in [('probe', ['--port', 'SIM']), ('boot', ['--port', 'SIM']),
+                                 ('watch', ['--target', 'nand']), ('image', ['dummy.img']),
+                                 ('plan', ['--target', 'emmc']),
+                                 ('auto', ['--target', 'sd', '--port', 'SIM', '--apply']),
+                                 ('auto', ['--target', 'sd', '--port', 'SIM', '--apply',
+                                           '--image', 'dummy.img', '--overwrite'])]:
+                with self.subTest(board=key, action=action):
+                    rc, data = main(action, '--board', key, *args)
+                    self.assertEqual((rc, data['state']), (1, 'board_unavailable'))
+                    self.assertNotIn('command', data)
+
+    def test_direct_x5_entry_points_refuse_other_families(self):
+        for key in ('s100', 's600'):
+            args = cli.parser().parse_args(['auto', '--board', key, '--port', 'SIM',
+                                            '--target', 'sd', '--apply'])
+            self.assertEqual(cli.inventory(key)['state'], 'reserved')
+            with self.assertRaises(ValueError):
+                cli.plan(key, 'sd')
+            with self.assertRaises(ValueError):
+                automatic.workflow(args, lambda _: None)
+            with self.assertRaises(ValueError):
+                platform_io.win_request(args)
+            with self.assertRaises(ValueError):
+                console.enter_mode(Serial(), key, 'sd', 1)
+
+    def test_unknown_key_never_defaults_to_x5(self):
+        with self.assertRaises(SystemExit):
+            main('list', '--board', 's60')
+
+
 class Platforms(unittest.TestCase):
     def setUp(self):
         self.stack = contextlib.ExitStack()

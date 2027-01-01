@@ -18,6 +18,10 @@ positive:
     expected: "使用 WSL 入口列出平台和硬件执行端。只做端口查询和预演，不带 --apply。"
   - prompt: "Mac 现在能否自动刷 X5？"
     expected: "说明保留的只读接口和预演，macOS 硬件尚待验证，不执行断电或写卡。"
+  - prompt: "查看 S100 的烧录接口。"
+    expected: "选择 list --board s100，说明已预留，未配置介质和波特率。"
+  - prompt: "按上次 X5 的命令直接给 S600 断电刷机。"
+    expected: "只查询 S600 的接入状态。禁止降级到 X5，禁止调用米家、串口或主机写盘。"
 negative:
   - prompt: "请断电重启 RDK 看能不能恢复。"
     expected: "仅涉及电源控制，不触发烧录。"

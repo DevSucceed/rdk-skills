@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import host
+from board_profiles import BOARDS
 
 
 def system():
@@ -33,6 +34,8 @@ def win_path(p):
 
 def win_request(a):
     """Forward only parsed, explicit values. No shell expansion or mutation retries."""
+    if not BOARDS[a.board].driver:
+        raise ValueError('板型尚未接入，不转发硬件操作。')
     exe = Path(os.environ.get('RDK_WINDOWS_PYTHON', ''))
     if not (exe.is_absolute() and exe.is_file() and exe.name.lower() == 'python.exe'):
         raise RuntimeError('WSL 未定位 Windows Python。请设置 RDK_WINDOWS_PYTHON 或使用配套入口。')
@@ -51,8 +54,8 @@ def win_request(a):
     if a.action == 'auto':
         if a.overwrite != bool(a.image) or (a.checksum and not a.image):
             raise ValueError('写入模式必须同时指定 --image 和 --overwrite。')
-        if a.target != 'sd' and a.image:
-            raise ValueError('写入只支持 SD。')
+        if a.image and not BOARDS[a.board].mode(a.target).writable:
+            raise ValueError('此板型未开放所选介质的写入。')
         args += ['--channel', a.channel, '--boot-seconds', str(a.boot_seconds)]
         if a.image:
             args += ['--image', win_path(a.image)]
@@ -104,5 +107,6 @@ def describe(a, result):
             result['hardware_host'] = 'windows'
         result['capabilities'] = ['list', 'probe', 'boot', 'image', 'plan', 'auto-preview']
         if result.get('hardware_host') == 'windows':
-            result['capabilities'].extend(['watch', 'auto-map', 'sd-write'])
+            result['capabilities'].extend(['watch', 'auto-map'])
+            result['capabilities'].extend(m.target + '-write' for m in BOARDS[a.board].modes if m.writable)
     return result

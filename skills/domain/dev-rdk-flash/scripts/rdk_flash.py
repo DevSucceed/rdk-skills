@@ -1,4 +1,4 @@
-"""RDK X5 mapping tests and explicitly authorized SD imaging."""
+"""RDK board discovery and dispatch to verified device families."""
 import argparse
 import json
 import lzma
@@ -7,12 +7,12 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import host
-import console
-import automatic
+import board_profiles as profiles
 import platform_io
+import x5_driver
 
-LABELS = {'sd': 'Micro SD', 'emmc': 'eMMC', 'nand': 'NAND / miniboot'}
+# Only explicitly registered families may handle hardware or reach the WSL bridge.
+DRIVERS = {'x5': x5_driver}
 
 
 def seconds(value):
@@ -23,9 +23,10 @@ def seconds(value):
 
 
 def parser():
-    p = argparse.ArgumentParser(description='RDK X5 烧录检查工具。默认只读，不写镜像。', allow_abbrev=False)
+    p = argparse.ArgumentParser(description='RDK 烧录检查工具。默认只读，不写镜像。', allow_abbrev=False)
     p.add_argument('--json', action='store_true')
     sub = p.add_subparsers(dest='action', required=True)
+    sub.add_parser('boards', help='查看已接入和预留的板型，不访问设备', allow_abbrev=False)
     for name, helptext, wait in [
         ('list', '显示端口、米家接口、USB 盘和控制方式', 0),
         ('probe', '只监听串口，不发送字符', 6),
@@ -36,18 +37,18 @@ def parser():
         ('image', '核对本地镜像与同名校验文件', 0),
     ]:
         q = sub.add_parser(name, help=helptext, allow_abbrev=False)
-        q.add_argument('--board', choices=console.RATES, default='x5')
+        q.add_argument('--board', type=profiles.normalize, choices=profiles.BOARDS, default='x5')
         if name in ('probe', 'boot', 'auto'):
             q.add_argument('--port', required=True)
         if name in ('plan', 'watch', 'auto'):
-            q.add_argument('--target', required=True, choices=console.COMMANDS)
+            q.add_argument('--target', required=True, choices=profiles.TARGETS)
         if wait:
             q.add_argument('--seconds', type=seconds, default=wait)
         if name == 'auto':
             q.add_argument('--apply', action='store_true', help='允许本次断电重启和切换模式')
             q.add_argument('--channel', default='C2', help='已绑定的米家独立口，默认 C2')
             q.add_argument('--boot-seconds', type=seconds, default=150)
-            q.add_argument('--image', help='官方 X5 系统 .img 或 .img.xz')
+            q.add_argument('--image', help='所选板型对应的官方镜像')
             q.add_argument('--checksum', help='校验文件，默认自动查找')
             q.add_argument('--overwrite', action='store_true', help='允许覆盖 SD 卡，与 --image 一起使用')
         if name == 'image':
@@ -56,59 +57,57 @@ def parser():
     return p
 
 
-def plan(board, target):
-    if board == 'x5' and target == 'emmc':
-        raise ValueError('标准 X5 使用 SD 卡。请仅在确认是 X5 Module 时选 eMMC。')
-    return {'board': board, 'target': target, 'medium': LABELS[target],
-            'baud': console.RATES[board], 'command': console.COMMANDS[target],
-            'expect': 'Fastboot 设备' if target == 'nand' else '新增 USB 磁盘'}
-
-
-def inventory(board):
-    power = Path(__file__).resolve().parents[2] / 'dev-rdk-mijia-power/scripts/rdk_power.py'
-    channel = None
-    config = Path.home() / '.config/rdk-mijia-power/target.json'
-    try:
-        value = json.loads(config.read_text(encoding='utf8'))['channel']
-        if isinstance(value, str) and value.isprintable() and len(value) <= 16:
-            channel = value
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    disks = None
-    if platform_io.system() == 'windows':
-        try:
-            disks = list(host.usb_disks().values())
-        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
-            pass
-    return {'state': 'inventory', 'board': board, 'baud': console.RATES[board],
-            'ports': host.ports(), 'power_skill': power.is_file(), 'bound_channel': channel, 'usb_disks': disks,
-            'modes': [plan(board, t) for t in LABELS if board != 'x5' or t != 'emmc']}
-
-
 def progress(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def plan(board, target):
+    """Retain the original Python entry point, scoped to the requested board."""
+    profile = profiles.BOARDS[board]
+    profile.mode(target)
+    return DRIVERS[profile.driver].plan(board, target)
+
+
+def inventory(board):
+    profile = profiles.BOARDS[board]
+    if profile.driver not in DRIVERS:
+        return unavailable(board, 'reserved')
+    return DRIVERS[profile.driver].inventory(board)
+
+
+def unavailable(board, state):
+    return {'state': state, **profiles.summary(board), 'capabilities': ['list'], 'modes': [],
+            'note': f'{profiles.BOARDS[board].name} 已预留接口，烧录流程尚未接入。未访问硬件或电源。'}
+
+
 def execute(a):
-    if a.action == 'list':
-        return inventory(a.board)
-    if a.action == 'image':
-        return host.image_check(a.file, a.checksum)
-    if a.action in ('probe', 'boot'):
-        with console.connect(a.port, a.board) as s:
-            return console.listen(s, a.seconds, a.action == 'boot')
-    choice = plan(a.board, a.target)
-    if a.action == 'plan':
-        return {'state': 'preview', **choice, 'note': '未打开串口或执行指令。'}
-    if a.action == 'auto':
-        return automatic.workflow(a, progress)
-    before = host.snapshot(a.target)
-    progress('已记录主机基线，仅等待唯一新增设备。')
-    return host.wait_for_device(a.target, before, a.seconds)
+    if a.action == 'boards':
+        return {'state': 'boards', 'boards': [profiles.summary(key) for key in profiles.BOARDS]}
+    board = profiles.BOARDS[a.board]
+    driver = DRIVERS.get(board.driver)
+    if driver is None:
+        return unavailable(a.board, 'reserved' if a.action == 'list' else 'board_unavailable')
+    if a.action in ('plan', 'auto', 'watch'):
+        board.mode(a.target)
+    routed = platform_io.route(a)
+    return driver.execute(a, progress) if routed is None else routed
+
+
+def display_boards(rows):
+    for row in rows:
+        supported = '、'.join(row['targets']) if row['status'] == 'available' else '接口预留，尚未接入'
+        print(f'{row["board"]:<12} {row["name"]:<16} {supported}')
 
 
 def display(r):
+    if r['state'] == 'boards':
+        display_boards(r['boards'])
+        return
+    if r['state'] in ('reserved', 'board_unavailable'):
+        print(r['note'])
+        return
     if r['state'] == 'inventory':
+        print('可运行 boards 查看全部板型及接入状态。')
         print('运行环境', r['platform'], '· 硬件执行端', r.get('hardware_host', '只读与预演'))
         print(f'板型 {r["board"]}  ·  调试串口 {r["baud"]} 8N1  ·  无流控')
         print('串口', ' / '.join(f'{k} {v}' for k, v in r['ports'].items()) or '未发现')
@@ -141,8 +140,7 @@ def main(argv=None):
         p.error('参数重复。请只指定一个板型、端口和目标。')
     args = p.parse_args(argv)
     try:
-        routed = platform_io.route(args)
-        result = platform_io.describe(args, execute(args) if routed is None else routed)
+        result = platform_io.describe(args, execute(args))
     except KeyboardInterrupt:
         result = {'state': 'interrupted', 'note': '已停止。请人工检查板端模式，未自动重试。'}
     except ImportError:
@@ -156,7 +154,7 @@ def main(argv=None):
         print(json.dumps(result, ensure_ascii=False))
     else:
         display(result)
-    if result['state'] in ('error', 'boot_error', 'interrupted'):
+    if result['state'] in ('error', 'boot_error', 'interrupted', 'board_unavailable'):
         return 1
     return 3 if result['state'] in ('boot_unconfirmed', 'no_reference', 'quiet') else 0
 
