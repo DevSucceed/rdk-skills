@@ -1,0 +1,13 @@
+skill: dev-rdk-mijia-power
+positive:
+  - prompt: "先看看 RDK 接的米家插排第 1 路有没有电，别开。"
+    expected: "先核对插排和分控。多台均有第 1 路时询问目标，只读 status，不下发开关请求。"
+  - prompt: "RDK 测试前自动打开我已指定的米家插排 s1，开着就跳过。"
+    expected: "仅对已指定的插排和 s1 执行 ensure-on --apply。已开零写入，关闭时最多开启一次并回读。"
+  - prompt: "上次米家开关返回写入未确认，请看看现在的供电状态。"
+    expected: "只读核对同一目标的开关，不重发写入，不声称板卡已经启动。"
+negative:
+  - prompt: "RDK X5 通过 SSH 重启系统怎么操作？"
+    expected: "交给系统管理流程，不能触发米家通电。"
+  - prompt: "帮我把家里的灯和音箱都打开。"
+    expected: "与 RDK 供电无关，不调用本技能。"
