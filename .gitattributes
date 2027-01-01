@@ -6,3 +6,4 @@ skills/domain/dev-rdk-doc-jira-helper/**/*.py text eol=lf
 skills/domain/dev-rdk-doc-jira-helper/**/*.md text eol=lf
 skills/domain/dev-rdk-doc-jira-helper/**/*.yaml text eol=lf
 skills/domain/dev-rdk-mijia-power/** text eol=lf
+skills/domain/dev-rdk-flash/** text eol=lf

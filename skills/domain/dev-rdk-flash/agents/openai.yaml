@@ -1,0 +1,4 @@
+interface:
+  display_name: "RDK X5 自动烧录与启动验证"
+  short_description: "联动米家与串口，验证 X5 的 SD 映射、自动写卡和启动结果"
+  default_prompt: "用 $dev-rdk-flash 查看 RDK X5 的板端和米家供电配置，预演 SD 卡映射，不重启也不写入。"
