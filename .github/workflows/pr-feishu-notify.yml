@@ -1,0 +1,248 @@
+name: Skill PR Gate & Feishu Notify
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  skill-gate-notify:
+    name: Check Skills & Notify Feishu Reviewers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      reviewers: ${{ steps.owners.outputs.result }}
+    steps:
+      # Read only the trusted base revision before any checkout. Never forward test output.
+      - name: Resolve the default reviewers from base CODEOWNERS
+        id: owners
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.repo.fork == false &&
+          github.actor != 'dependabot[bot]' &&
+          github.event.pull_request.user.login != 'dependabot[bot]'
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        with:
+          result-encoding: string
+          script: |
+            const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
+            try {
+              const { data } = await github.rest.repos.getContent({
+                owner, repo, ref: process.env.BASE_SHA, path: '.github/CODEOWNERS',
+              });
+              const lines = Buffer.from(data.content, 'base64').toString('utf8').split(/\r?\n/);
+              const rules = lines.map(line => line.split('#')[0].trim().split(/\s+/));
+              const rule = rules.reverse().find(parts => parts[0] === '/skills/');
+              return (rule || []).slice(1).filter(x => /^@[a-z0-9-]{1,39}$/i.test(x))
+                .map(x => x.slice(1)).join(',');
+            } catch {
+              core.warning('Reviewer lookup unavailable. Using generic review instructions.');
+              return '';
+            }
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.13'
+          package-manager-cache: false
+
+      - name: Run skill compliance & attribution gate
+        run: node scripts/check-skills.mjs
+
+      - name: Run unit tests
+        run: node --test
+
+  comment-pr:
+    needs: skill-gate-notify
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      (needs.skill-gate-notify.result == 'failure' ||
+       (needs.skill-gate-notify.result == 'success' && github.event.pull_request.draft == false))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment PR with the result and a link to the checks
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          GATE_RESULT: ${{ needs.skill-gate-notify.result }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        with:
+          script: |
+            const { GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID, PR_NUMBER, GATE_RESULT } = process.env;
+            const [owner, repo] = GITHUB_REPOSITORY.split('/');
+            const url = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
+            const ok = GATE_RESULT === 'success';
+            const body = [
+              `### ${ok ? '✅ PASS' : '❌ FAIL'} · RDK Skills 合规与署名门禁`,
+              `[PR #${PR_NUMBER}](${url}/pull/${PR_NUMBER})`,
+              ok ? '请非作者技术守门人复核技能实机可用性后合入。' : '请作者查看检查结果，修复后重新提交。涉及隐私或密钥时，请勿在评论中粘贴原文。',
+              `[查看 Actions 检查记录](${url}/actions/runs/${GITHUB_RUN_ID})`,
+            ].join('\n\n');
+            await github.rest.issues.createComment({ owner, repo, issue_number: Number(PR_NUMBER), body });
+
+  notify:
+    needs: skill-gate-notify
+    if: >-
+      always() &&
+      (needs.skill-gate-notify.result == 'success' || needs.skill-gate-notify.result == 'failure') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.repo.fork == false &&
+        github.actor != 'dependabot[bot]' &&
+        github.event.pull_request.user.login != 'dependabot[bot]' &&
+        (needs.skill-gate-notify.result == 'failure' || github.event.pull_request.draft == false)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Notify Feishu via App Bot or Webhook
+        env:
+          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
+          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          FEISHU_CHAT_ID: ${{ secrets.FEISHU_CHAT_ID }}
+          FEISHU_OWNER_MAP_JSON: ${{ secrets.FEISHU_OWNER_MAP_JSON }}
+          FEISHU_TOPIC_WEBHOOK: ${{ secrets.FEISHU_TOPIC_WEBHOOK }}
+          GATE_RESULT: ${{ needs.skill-gate-notify.result }}
+          REVIEWERS: ${{ needs.skill-gate-notify.outputs.reviewers }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node - <<'NODE'
+          const env = process.env;
+          const appId = env.FEISHU_APP_ID?.trim();
+          const secret = env.FEISHU_APP_SECRET?.trim();
+          const chat = env.FEISHU_CHAT_ID?.trim();
+          const webhook = env.FEISHU_TOPIC_WEBHOOK?.trim();
+          const useBot = appId && secret && chat;
+          const pr = env.GITHUB_EVENT_NAME === 'pull_request';
+          const ok = env.GATE_RESULT === 'success';
+          if (!useBot && !webhook) {
+            console.log('Feishu is not configured. Skipping notification.');
+            process.exit(0);
+          }
+          if (pr && ok && env.PR_DRAFT !== 'false') {
+            console.log('Draft passed. Waiting for ready_for_review.');
+            process.exit(0);
+          }
+
+          const owners = new Map();
+          try {
+            const map = JSON.parse(env.FEISHU_OWNER_MAP_JSON || '{}');
+            for (const [login, entry] of Object.entries(map)) {
+              const id = typeof entry === 'string' ? entry : entry?.open_id;
+              const name = typeof entry?.name === 'string' ? entry.name : '';
+              owners.set(login.toLowerCase(), { id: typeof id === 'string' ? id.trim() : '', name });
+            }
+          } catch {
+            console.warn('Invalid owner map. Using GitHub logins.');
+          }
+          function mention(login) {
+            const id = owners.get(login.toLowerCase())?.id;
+            return /^ou_[a-z0-9_-]{1,100}$/i.test(id || '') ? `<at id=${id}></at>` : `@${login}`;
+          }
+          const author = env.PR_AUTHOR || env.GITHUB_ACTOR;
+          // Exclude both the login and other aliases mapped to the author's Feishu ID.
+          const reviewers = new Set();
+          const authorTag = mention(author);
+          for (const login of (env.REVIEWERS || '').toLowerCase().split(',')) {
+            if (!/^[a-z0-9-]{1,39}$/.test(login) || login === author.toLowerCase()) continue;
+            const tag = mention(login);
+            if (tag !== authorTag) reviewers.add(tag);
+          }
+          const review = [...reviewers].join(' ') || '非作者守门人';
+          const runUrl = `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
+          const action = pr
+            ? (ok ? `请 ${review} 复核实机可用性并合并。` : `请 ${mention(author)} 修复后重推。`)
+            : (ok ? '技能已合入主线，发布状态请查看发布流程。' : '主线技能检查或测试失败，请暂停安装和同步，前往 Actions 排查。');
+          const repo = env.GITHUB_REPOSITORY;
+          const target = pr ? `pull/${env.PR_NUMBER}` : `commit/${env.GITHUB_SHA}`;
+          const url = ok ? `${env.GITHUB_SERVER_URL}/${repo}/${target}` : runUrl;
+          const subject = pr ? `PR #${env.PR_NUMBER}` : `main@${env.GITHUB_SHA.slice(0, 7)}`;
+          const status = ok ? (pr ? '待复核' : '主线检查通过') : '检查失败';
+          // Keep the title and display name out of Markdown and all link targets.
+          const title = (env.PR_TITLE || '').replace(/[\r\n\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ');
+          const label = owners.get(author.toLowerCase())?.name;
+          const card = {
+            header: {
+              title: { tag: 'plain_text', content: `[${status}] ${repo} · ${subject}` },
+              template: ok ? (pr ? 'blue' : 'green') : 'red',
+            },
+            elements: [
+              { tag: 'div', text: { tag: 'plain_text', content: [
+                pr ? `标题　${title}` : `提交　${env.GITHUB_SHA}`,
+                `提交人　${label || author}`,
+                `RDK Skills 合规与署名门禁　${ok ? 'PASS' : 'FAIL'}`,
+              ].join('\n') } },
+              { tag: 'markdown', content: action },
+              { tag: 'action', actions: [{
+                tag: 'button', type: ok ? 'primary' : 'danger', url,
+                text: { tag: 'plain_text', content: ok ? (pr ? '打开 PR' : '查看变更提交') : '前往 Actions 排查' },
+              }] },
+            ],
+          };
+
+          async function post(url, payload, token) {
+            const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+            if (token) headers.Authorization = `Bearer ${token}`;
+            const response = await fetch(url, {
+              method: 'POST', headers, body: JSON.stringify(payload),
+              redirect: 'error', signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok) throw new Error('HTTP failure');
+            const data = await response.json();
+            if ((data.code ?? data.StatusCode) !== 0) throw new Error('API failure');
+            return data;
+          }
+          async function send() {
+            if (!useBot) return post(webhook, { msg_type: 'interactive', card });
+            const api = 'https://open.feishu.cn/open-apis';
+            const auth = await post(api + '/auth/v3/tenant_access_token/internal', {
+              app_id: appId, app_secret: secret,
+            });
+            if (!auth.tenant_access_token) throw new Error('Missing bot token');
+            return post(api + '/im/v1/messages?receive_id_type=chat_id', {
+              receive_id: chat, msg_type: 'interactive', content: JSON.stringify(card),
+            }, auth.tenant_access_token);
+          }
+          (async () => {
+            for (let attempt = 1; attempt <= 1; attempt++) {
+              try {
+                await send();
+                console.log('Feishu card delivered.');
+                return;
+              } catch {
+                // Never print provider responses, credential values or webhook URLs.
+              }
+            }
+            console.error('FEISHU_NOTIFY_FAILED');
+            process.exitCode = 1;
+          })();
+          NODE
