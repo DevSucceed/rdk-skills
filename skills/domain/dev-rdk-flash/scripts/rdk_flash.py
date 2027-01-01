@@ -144,6 +144,7 @@ def main(argv=None):
     except (OSError, ValueError, RuntimeError, EOFError, lzma.LZMAError, subprocess.TimeoutExpired) as e:
         result = {'state': 'error', 'note': str(e)}
     if args.action == 'auto' and args.apply and result['state'] in ('error', 'interrupted'):
+        result.update(getattr(args, 'evidence', {}))
         result['recovery'] = '如已映射，保持供电并检查主机磁盘。写入中断时可能已部分覆盖，不要直接重启。'
     if args.json:
         print(json.dumps(result, ensure_ascii=False))

@@ -105,6 +105,8 @@ def enter_mode(s, board, target, seconds, future=None):
         raise RuntimeError('本次启动未确认预期 X5 板型，不中断启动。')
     send(s, b' ')
     until(s, PROMPT, 5)
+    if future is not None:
+        future.result()
     if target != 'nand':
         index = 1 if target == 'sd' else 0
         listing = query(s, 'mmc list')
@@ -117,8 +119,13 @@ def enter_mode(s, board, target, seconds, future=None):
         kinds = re.findall(r'(?im)^(SD|MMC) version\s+\d', info)
         if [k.upper() for k in kinds] != [('SD' if target == 'sd' else 'MMC')]:
             raise RuntimeError('介质类型不符或未知，拒绝映射。')
-        if not re.search(r'(?im)^Capacity:\s*[1-9]\d*(?:\.\d+)?\s*[GM]i?B', info):
+        capacities = re.findall(r'(?im)^Capacity:\s*([1-9]\d*(?:\.\d+)?)\s*([GM]i?B)', info)
+        if len(capacities) != 1:
             raise RuntimeError('无法确认介质容量，拒绝映射。')
+        value, unit = capacities[0]
+        scale = (1024 if 'i' in unit.lower() else 1000) ** (3 if unit.upper().startswith('G') else 2)
+        expected = float(value) * scale
+        tolerance = scale / 10 ** len(value.partition('.')[2])
     send(s, command.encode('ascii') + b'\r')
     if target == 'nand':
         return None
@@ -126,7 +133,10 @@ def enter_mode(s, board, target, seconds, future=None):
     rows = re.findall(r'(?im)^UMS:\s*LUN 0, dev mmc (\d+), hwpart 0, sector 0x0+, count (0x[0-9a-f]+)[ \t]*$', report)
     if len(rows) != 1 or rows[0][0] != str(index) or int(rows[0][1], 16) <= 0:
         raise RuntimeError('UMS 设备或扇区范围不符，不操作磁盘。')
-    return int(rows[0][1], 16) * 512
+    size = int(rows[0][1], 16) * 512
+    if abs(size - expected) > tolerance:
+        raise RuntimeError('UMS 扇区总数不符合 MMC 容量，停止。')
+    return size
 
 
 def leave_and_boot(s, seconds):

@@ -6,6 +6,8 @@ import io
 import json
 import lzma
 import random
+import struct
+import zlib
 from pathlib import Path
 import sys
 import tempfile
@@ -242,6 +244,8 @@ class Automatic(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.image = Path(tmp.name) / 'rdk-x5-unit.img'
         self.data = bytearray(random.Random(12).randbytes(4194816))
+        self.data[446:510] = bytes(64)
+        struct.pack_into('<B3xB3xII', self.data, 446, 0, 0x83, 2048, 6144)
         self.data[510:512] = b'\x55\xaa'
         self.image.write_bytes(self.data)
         Path(str(self.image) + '.sha256').write_text(hashlib.sha256(self.data).hexdigest())
@@ -308,6 +312,51 @@ class Automatic(unittest.TestCase):
         self.image.write_bytes(self.data[::-1])
         self.assertEqual(main(*self.args, *self.extra)[0], 1)
         self.assertFalse(self.steps)
+
+    def test_empty_or_out_of_bounds_mbr(self):
+        for count in (0, 100000):
+            self.data[446:510] = bytes(64)
+            if count:
+                struct.pack_into('<B3xB3xII', self.data, 446, 0, 0x83, 1, count)
+            self.image.write_bytes(self.data)
+            Path(str(self.image) + '.sha256').write_text(hashlib.sha256(self.data).hexdigest())
+            self.assertEqual(main(*self.args, *self.extra)[0], 1)
+        self.assertFalse(self.steps)
+
+    def test_gpt_table_and_corrupt_entry(self):
+        self.data[450] = 0xee
+        header, table = bytearray(512), bytearray(128)
+        table[0] = 1
+        struct.pack_into('<QQ', table, 32, 2048, 8191)
+        header[:8] = b'EFI PART'
+        struct.pack_into('<I', header, 12, 92)
+        struct.pack_into('<QIII', header, 72, 2, 1, 128, zlib.crc32(table))
+        struct.pack_into('<I', header, 16, zlib.crc32(header[:92]))
+        self.data[512:1152] = header + table
+        automatic.check_layout(io.BytesIO(self.data), len(self.data))
+        self.data[1056] ^= 1
+        with self.assertRaises(RuntimeError):
+            automatic.check_layout(io.BytesIO(self.data), len(self.data))
+
+    def test_unconfirmed_power_stops_before_mapping(self):
+        from concurrent.futures import Future
+        power = Future()
+        power.set_exception(RuntimeError('power'))
+        with self.assertRaises(RuntimeError):
+            console.enter_mode(self.s, 'x5', 'sd', 2, power)
+        self.assertFalse(self.s.tx)
+
+    def test_mmc_size_inconsistent(self):
+        self.s.parts[4] = self.s.parts[4].replace(b'29.8', b'3.8')
+        self.assertEqual(main(*self.args, *self.extra)[0], 1)
+        self.assertEqual(self.steps, ['C2'])
+
+    def test_eject_failure_keeps_evidence(self):
+        with patch('windows_ums.eject', side_effect=RuntimeError):
+            rc, result = main(*self.args, *self.extra)
+        self.assertEqual((rc, result['written'], result['verified_bytes']), (1, len(self.data), len(self.data)))
+        self.assertEqual(result['power_cycle'], 'verified')
+        self.assertNotIn(b'reset\r', self.s.tx)
 
     def test_no_overwrite_by_accident(self):
         for opts in [self.extra[:-1], ['--overwrite'], ['--checksum', 'fake']]:
