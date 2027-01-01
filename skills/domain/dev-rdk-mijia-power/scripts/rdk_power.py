@@ -1,28 +1,25 @@
-"""Ensure one dedicated RDK outlet is on. Uses the separately installed mijiaAPI CLI."""
+"""米家电源控制 · 查询、绑定和控制一个明确的供电口。"""
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
-OUTLET = re.compile(r"urn:miot-spec-v2:device:outlet:0000A002:[\w.-]+:\d+(?::\w+)?", re.ASCII)
-SPEC_URL = "https://miot-spec.org/miot-spec-v2/instance"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from power_spec import POWER_DEVICE, PowerError, discover, load_spec, require
+
 VERSION = "5.0.0"
-# Only the individually labelled AC relays. Never infer the label from service order.
-STRIPS = {
-    "urn:miot-spec-v2:device:outlet:0000A002:cuco-cp5d:1":
-        {"s1": 6, "s2": 5, "s3": 4, "s4": 3},
-    "urn:miot-spec-v2:device:outlet:0000A002:oit-cb7:1:0000D030":
-        {"AC1": 6, "AC2": 7, "AC3": 8, "AC4": 9, "AC5": 10},
-}
+CONFIG = Path.home() / ".config/rdk-mijia-power/target.json"
 
 
 class Once(argparse.Action):
@@ -32,22 +29,13 @@ class Once(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-class PowerError(Exception):
-    """Only these messages may be shown to the caller."""
-
-
-def require(ok, reason):
-    if not ok:
-        raise PowerError(reason)
-
-
 def cli(*args):
     # The CLI can print both device details and account diagnostics. Never relay them.
     try:
         result = subprocess.run(
             [sys.executable, "-I", "-X", "utf8", "-m", "mijiaAPI", *args],
             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
-            env={**os.environ, "MIJIA_LOG_LEVEL": "ERROR"}, timeout=30,
+            env={**os.environ, "MIJIA_LOG_LEVEL": "ERROR"}, timeout=15,
         )
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
         raise PowerError("cli_unavailable_or_timeout") from None
@@ -80,74 +68,83 @@ def outlets():
                     "    home: ", "    room: ", "    online: ")
         require(all(s.startswith(p) for s, p in zip(row, prefixes)), "unexpected_device_list")
         name, did, model, spec, _, _, online = [s[len(p):] for s, p in zip(row, prefixes)]
-        if OUTLET.fullmatch(spec) and re.fullmatch(r"[\w.-]+", did, re.ASCII):
+        if POWER_DEVICE.fullmatch(spec) and re.fullmatch(r"[\w.-]+", did, re.ASCII):
+            require(name.isprintable() and re.fullmatch(r"[\w.-]+", model, re.ASCII),
+                    "unexpected_device_list")
             plugs.append(Plug(name, did, model, spec, online in ("True", "1")))
     return plugs
 
 
-def load_spec(urn):
-    url = SPEC_URL + "?" + urlencode({"type": urn})
-    try:
-        with urlopen(url, timeout=10) as response:
-            return json.loads(response.read(1024 * 1024))
-    except (OSError, ValueError):
-        raise PowerError("spec_unavailable") from None
-
-
-def switch_properties(urn, channel):
-    """MIoT services distinguish the relay from indicator lights with the same 'on' name."""
-    require(OUTLET.fullmatch(urn), "unsupported_outlet")
+@lru_cache(maxsize=32)
+def ports_for(urn):
     raw = load_spec(urn)
     mapped = json.loads(cli("--get_device_info", urn))
-    require(raw["type"] == mapped["spec_type"] == urn, "spec_mismatch")
-    switches = [s for s in raw["services"] if s["type"].split(":")[3] == "switch"]
-    if urn in STRIPS:
-        require(channel in STRIPS[urn], "select_ac_channel_from_list")
-        siid = STRIPS[urn][channel]
-        selected = [s for s in switches if s["iid"] == siid]
-        master = [s for s in switches if s["iid"] == 2]
-        vendor = urn.split(":")[5].split("-")[0]
-        require(len(selected) == len(master) == 1 and selected[0].get("comment") == channel
-                and selected[0]["type"].startswith(f"urn:{vendor}-spec:service:switch:"),
-                "channel_spec_mismatch")
-        switch = selected[0]
-        fault_source = master[0]
-        on_type = f"urn:{vendor}-spec:property:on:00000001:"
-    else:
-        require(channel == "single" and len(switches) == 1, "need_single_switch")
-        switch = fault_source = switches[0]
-        require(switch["type"].startswith("urn:miot-spec-v2:service:switch:0000780C:"),
-                "unsupported_switch")
-        labels = " ".join(str(x.get(k, "")) for x in [switch, *switch["properties"]]
-                          for k in ("comment", "description"))
-        require(not re.search(r"总控|总开关|主开关|master|usb", labels, re.I), "unsupported_switch")
-        require(not any(s["type"].split(":")[3] == "power-strip" for s in raw["services"]),
-                "unsupported_strip")
-        on_type = "urn:miot-spec-v2:property:on:00000006:"
+    return discover(urn, raw, mapped)
 
-    result = {}
-    for kind, service in (("on", switch), ("fault", fault_source)):
-        props = [p for p in service["properties"] if p["type"].split(":")[3] == kind]
-        if kind == "fault" and not props:
-            continue
-        require(len(props) == 1, "missing_or_ambiguous_property")
-        prop = props[0]
-        method = {"siid": service["iid"], "piid": prop["iid"]}
-        matches = [p for p in mapped["properties"] if p["method"] == method]
-        require(len(matches) == 1, "ambiguous_property")
-        item = matches[0]
-        name = item["name"]
-        require(re.fullmatch(kind + r"(?:-\d+){0,2}", name) and "r" in item["rw"]
-                and sum(p["name"] == name for p in mapped["properties"]) == 1, "invalid_property")
-        if kind == "on":
-            require(prop["type"].startswith(on_type)
-                    and prop["format"] == item["type"] == "bool"
-                    and {"read", "write"} <= set(prop["access"]) and item["rw"] == "rw",
-                    "need_read_write_boolean")
-            if urn in STRIPS:
-                require(name == f"on-{service['iid']}", "channel_spec_mismatch")
-        result[kind] = name
-    return result
+
+def device_ports(plug):
+    channels = ports_for(plug.spec)
+    if "single" in channels and "powerstrip" in plug.model.lower():
+        return {"整排": replace(channels["single"], label="整排", shared=True)}
+    return channels
+
+
+def port_for(plug, channel):
+    channels = device_ports(plug)
+    label = {"A": "USB-A", "SINGLE": "single"}.get(channel.upper(), channel.upper())
+    require(label in channels, "unknown_channel_run_list")
+    return channels[label]
+
+
+def target(plug, port):
+    sig = json.dumps([plug.spec, port.key, port.address])
+    return {"plug": plug.ref, "channel": port.label,
+            "mapping": hashlib.sha256(sig.encode()).hexdigest()[:16]}
+
+
+def save_default(plug, port):
+    require(not port.shared, "cannot_bind_group")
+    CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG.parent, delete=False, encoding="utf8") as f:
+        json.dump(target(plug, port), f)
+    os.replace(f.name, CONFIG)
+
+
+def select(plugs, ref, channel):
+    saved = None
+    if ref is None:
+        require(CONFIG.is_file(), "no_default_run_setup")
+        saved = json.loads(CONFIG.read_text(encoding="utf8"))
+        ref = saved["plug"]
+    require(ref and (channel or saved), "need_plug_and_channel")
+    found = [d for d in plugs if d.ref == ref]
+    require(len(found) == 1, "unknown_or_duplicate_device_run_list")
+    plug = found[0]
+    require(plug.online, "device_offline")
+    if saved:
+        default = port_for(plug, saved["channel"])
+        require(saved == target(plug, default), "binding_changed_run_setup")
+        if channel is None:
+            return plug, default
+    return plug, port_for(plug, channel)
+
+
+@contextmanager
+def exclusive():
+    """The OS releases this single-host write lock even after a crash."""
+    CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with CONFIG.with_suffix(".lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise PowerError("another_operation_in_progress") from None
+        yield
 
 
 def read(plug, prop):
@@ -157,36 +154,221 @@ def read(plug, prop):
     return reply[len(prefix):]
 
 
-def power(plug, action, apply, channel):
-    require(plug.online, "outlet_offline")
-    props = switch_properties(plug.spec, channel)
-    prop = props["on"]
-    if "fault" in props:
-        require(read(plug, props["fault"]) == "0", "outlet_fault_or_unknown")
+def is_on(plug, port):
+    value = read(plug, port.key)
+    require(value in ("True", "False"), "unknown_switch_value")
+    return value == "True"
 
-    def is_on():
-        value = read(plug, prop)
-        require(value in ("True", "False"), "unknown_switch_value")
-        return value == "True"
 
-    if is_on():
-        return "already_on"
-    if action == "status":
-        return "off"
-    if not apply:
-        return "would_turn_on"
-
-    # v5's set command can exit 0 on rejection. Check its reply AND poll the device.
+def power_reading(plug, port):
+    meter = port.meter
+    if not meter:
+        return {"scope": "unavailable", "watts": None}
     try:
-        reply = cli("set", "--did", plug.did, "--prop_name", prop, "--value", "true")
-        require(reply == f"{plug.name} ({plug.did}) 的 {prop} 值已设置为 true", "unexpected_set_reply")
-        for _ in range(3):
-            time.sleep(1)
-            if is_on():
-                return "verified_on"
+        if meter.scope == "ta1208":
+            if read(plug, meter.model_key) != "1":
+                return {"scope": "unsupported_model", "watts": None}
+            # AP01 + TA1208, little-endian port info. See references/compatibility.md.
+            used, _, amps, volts = int(read(plug, meter.key)).to_bytes(4, "little")
+            return {"scope": "channel", "estimated": True, "occupied": bool(used),
+                    "volts": volts / 10, "amps": amps / 10, "watts": volts * amps / 100}
+        watts = float(read(plug, meter.key)) * meter.scale
+        require(math.isfinite(watts) and watts >= 0, "invalid_watts")
+        return {"scope": meter.scope, "watts": round(watts, 4)}
+    except (ValueError, OverflowError, PowerError):
+        return {"scope": "read_failed", "watts": None}
+
+
+def check_faults(plug, port):
+    for prop in port.faults:
+        require(read(plug, prop) == "0", "device_fault_or_unknown")
+
+
+def set_once(plug, port, enabled):
+    """Never toggle or resend a write, including when the CLI exits 0 on rejection."""
+    value = "true" if enabled else "false"
+    ack = False
+    try:
+        reply = cli("set", "--did", plug.did, "--prop_name", port.key, "--value", value)
+        ack = reply == f"{plug.name} ({plug.did}) 的 {port.key} 值已设置为 {value}"
     except PowerError:
         pass
-    raise PowerError("write_unconfirmed_check_status_do_not_retry")
+    for _ in range(3):
+        time.sleep(1)
+        try:
+            if is_on(plug, port) == enabled:
+                return ack
+        except PowerError:
+            break
+    return False
+
+
+def operate(plug, port, action, apply=False, seconds=5, group=False):
+    if action == "power":
+        return {"state": "on" if is_on(plug, port) else "off", "power": power_reading(plug, port)}
+    current = is_on(plug, port)
+    if action == "status":
+        return {"state": "on" if current else "off"}
+    require(action in ("on", "off", "cycle"), "invalid_action")
+    result = {"state": "would_" + action}
+    if action == "cycle":
+        require(current, "cycle_requires_on_use_on")
+        result["seconds"] = seconds
+    elif current == (action == "on"):
+        return {"state": "already_" + action}
+    check_faults(plug, port)
+    if not apply:
+        return result
+    require(not port.shared or group, "shared_switch_requires_allow_group")
+    if action != "cycle":
+        require(set_once(plug, port, action == "on"), "write_unconfirmed_check_status")
+        return {"state": "verified_" + action}
+
+    # Initially on. Always attempt one restoration after an uncertain off, even on Ctrl-C.
+    # Do not energize a faulted outlet. Never repeat the whole cycle automatically.
+    off_confirmed = False
+    try:
+        off_confirmed = set_once(plug, port, False)
+        if off_confirmed:
+            time.sleep(seconds)
+    finally:
+        try:
+            check_faults(plug, port)
+            restored = set_once(plug, port, True)
+        except PowerError:
+            restored = False
+        require(restored, "restore_unconfirmed_check_device_now")
+    require(off_confirmed, "off_unconfirmed_restored_on_do_not_repeat")
+    return {"state": "cycle_verified", "seconds": seconds, "final": "on"}
+
+
+def describe(ports):
+    return [{"channel": p.label, "property": p.key, "shared": p.shared,
+             "meter": p.meter.scope if p.meter else "unavailable"} for p in ports.values()]
+
+
+METER_LABELS = {"ta1208": "TA1208 单口估算", "channel": "单口功率",
+                "device": "仅整机功率", "unavailable": "无功率读数"}
+ACTIONS = {"status": "查开关", "power": "查功耗", "on": "通电", "off": "断电", "cycle": "断电重启"}
+
+
+def catalog(plugs):
+    try:
+        saved = json.loads(CONFIG.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        saved = None
+    rows = []
+    for plug in plugs:
+        row = {"plug": plug.ref, "name": plug.name, "model": plug.model, "online": plug.online}
+        try:
+            ports = device_ports(plug)
+            row["channels"] = describe(ports)
+            unique = sum(other.ref == plug.ref for other in plugs) == 1
+            if not unique:
+                row["error"] = "ambiguous_device"
+            for item in row["channels"]:
+                port = ports[item["channel"]]
+                item["default"] = unique and not port.shared and saved == target(plug, port)
+                # Keep portable examples pinned to the actual device, even after rebinding.
+                selector = f"--plug {plug.ref} --channel {port.label}"
+                commands = {}
+                if unique and plug.online:
+                    for action in ACTIONS:
+                        if action == "power" and not port.meter:
+                            continue
+                        suffix = " --seconds 5" if action == "cycle" else ""
+                        if port.shared and action in ("on", "off", "cycle"):
+                            suffix += " --allow-group"
+                        commands[action] = f"{action} {selector}{suffix}"
+                item["commands"] = commands
+        except (PowerError, KeyError, TypeError, ValueError, IndexError):
+            row.update(channels=[], error="spec_unavailable_or_ambiguous")
+        rows.append(row)
+    return {"devices": rows}
+
+
+def show_list(devices, *, interactive=False):
+    print("\n端口速查  ·  设备在线状态与端口能力")
+    if not devices:
+        print("没有识别到支持的米家电源设备。")
+        return []
+    choices = []
+    default = None
+    ordered = sorted(devices, key=lambda d: (not any(p["default"] for p in d["channels"]),
+                                             d["name"].casefold(), d["plug"]))
+    for d in ordered:
+        name = json.dumps(d["name"], ensure_ascii=False)
+        print(f"\n{name}  ·  {d['model']}  ·  {'在线' if d['online'] else '离线'}  [{d['plug']}]")
+        if d.get("error") == "ambiguous_device":
+            print("  设备标识重复，暂停操作。")
+        elif not d["channels"]:
+            print("  无明确可控端口，请核对设备规格。")
+        for item in d["channels"]:
+            if item["commands"]:
+                choices.append((d, item))
+                marker = f"{len(choices):>2}."
+            else:
+                marker = "  -"
+            if item["default"]:
+                default = (d, item)
+            scope = "整组联动" if item["shared"] else "独立开关"
+            badge = "  ★ RDK 默认" if item["default"] else ""
+            print(f"  {marker} {item['channel']:<6}  {scope}  ·  {METER_LABELS[item['meter']]}"
+                  f"  ·  {item['property']}{badge}")
+    print("\n操作速查  ·  " + "    ".join(f"{label} {key}" for key, label in ACTIONS.items()))
+    if default and default[1]["commands"]:
+        d, item = default
+        print(f"RDK 默认口 {d['model']} / {item['channel']}，可直接说“给 RDK 通电”或“查 RDK 开关”。")
+        sample = "power" if "power" in item["commands"] else "status"
+        print(f"默认口查询    python -I -B scripts/rdk_power.py {sample}")
+        print("重启预演      python -I -B scripts/rdk_power.py cycle --seconds 5")
+    elif default:
+        print("RDK 默认设备离线，请先恢复连接。")
+    else:
+        print("未匹配到有效默认口，请运行 setup 绑定。")
+    if choices and not interactive:
+        print("按口操作      python -I -B scripts/rdk_power.py menu   选 7，按当次清单选择端口。")
+        print("通断与重启先预演，命令行加 --apply 才会执行。")
+    return choices
+
+
+def display(result):
+    if "ports" in result:
+        for row in result["ports"]:
+            display(row)
+        return
+    if "devices" in result and "state" not in result:
+        show_list(result["devices"])
+        return
+    if "state" not in result:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    labels = {"on": "已开启", "off": "已关闭", "bound": "已绑定为 RDK 默认供电口",
+              "already_on": "已经开启，未写入", "already_off": "已经关闭，未写入",
+              "would_on": "预演 · 将开启", "would_off": "预演 · 将关闭",
+              "would_cycle": "预演 · 将关断后恢复", "verified_on": "已回读确认开启",
+              "verified_off": "已回读确认关闭", "cycle_verified": "已回读确认关闭并恢复开启"}
+    label = labels[result["state"]]
+    if "seconds" in result:
+        label += f"（关断确认后等待 {result['seconds']} 秒）"
+    name = json.dumps(result["name"], ensure_ascii=False)
+    print(f"{name} [{result['plug']}] / {result['channel']}  {label}")
+    if result["state"] == "bound":
+        show_list(result["devices"])
+        return
+    if result.get("shared"):
+        print("该开关影响整组供电口。")
+    if "power" in result:
+        power = result["power"]
+        if power["watts"] is None:
+            reason = {"unavailable": "设备未提供明确的功率数据", "unsupported_model": "未适配该计量方式",
+                      "read_failed": "功率读取失败"}[power["scope"]]
+            print(reason + "，不能视为 0 W。")
+        elif power.get("estimated"):
+            print(f"端口估算 {power['volts']} V × {power['amps']} A ≈ {power['watts']} W")
+        else:
+            scope = "整机总功率" if power["scope"] == "device" else "端口功率"
+            print(f"{scope} {power['watts']} W")
 
 
 def run(args):
@@ -196,46 +378,167 @@ def run(args):
         installed = None
     require(installed == VERSION, "install_mijiaAPI_5.0.0")
     if args.action == "spec":
-        return {"properties": switch_properties(args.urn, args.channel or "single")}
-    require((Path.home() / ".config/mijia-api/auth.json").is_file(), "login_required")
+        return {"channels": describe(ports_for(args.urn))}
+    auth = Path.home() / ".config/mijia-api/auth.json"
+    if args.action == "setup" and not auth.is_file() and sys.stdin.isatty():
+        subprocess.run([sys.executable, "-I", "-X", "utf8", "-m", "mijiaAPI", "login"])
+    require(auth.is_file(), "login_required")
     plugs = outlets()
     if args.action == "list":
-        return {"outlets": [{"plug": p.ref, "name": p.name, "model": p.model, "online": p.online,
-                             "channels": list(STRIPS.get(p.spec, {}))}
-                            for p in plugs]}
-    matches = [p for p in plugs if p.ref == args.plug]
-    require(len(matches) == 1, "select_one_plug_from_list")
-    state = power(matches[0], args.action, args.apply, args.channel)
-    return {"plug": args.plug, "channel": args.channel, "state": state}
+        return catalog(plugs)
+    if args.action == "setup":
+        require(sys.stdin.isatty(), "interactive_setup_or_use_bind")
+        for i, d in enumerate(catalog(plugs)["devices"], 1):
+            labels = " / ".join(p["channel"] for p in d["channels"] if not p["shared"])
+            print(f"{i}. {d['name']}  [{d['plug']}]  "
+                  + ((labels or "无独立端口") if d["online"] else "离线"))
+        index = input("选择 RDK 设备序号（回车退出） ").strip()
+        require(index.isdecimal() and 1 <= int(index) <= len(plugs), "selection_cancelled")
+        args.plug = plugs[int(index)-1].ref
+        args.channel = input("输入该设备的独立端口标签，例如 C2、S1 或 AC1 ").strip()
+    plug, port = select(plugs, args.plug, args.channel)
+    result = {"plug": plug.ref, "name": plug.name, "model": plug.model,
+              "channel": port.label, "shared": port.shared}
+    if args.all:
+        return {"ports": [{**result, "channel": p.label, "shared": p.shared,
+                           **operate(plug, p, args.action)}
+                          for p in device_ports(plug).values()]}
+    if args.action in ("bind", "setup"):
+        if args.action == "setup" and port.label == "single":
+            require(input("只有确认这是独立单路插座才可绑定，输入 single 确认 ").strip() == "single",
+                    "selection_cancelled")
+        is_on(plug, port)
+        save_default(plug, port)
+        return {**result, "state": "bound", **catalog(plugs)}
+    return {**result, **operate(plug, port, args.action, args.apply, args.seconds, args.allow_group)}
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true", help="输出 JSON，放在子命令前")
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("setup", help="在本人终端选择默认端口")
+    sub.add_parser("menu", help="在本人终端打开交互菜单")
+    sub.add_parser("list", help="端口、默认绑定、控制方式与计量范围")
+    sub.add_parser("spec", help="仅查询公开规格").add_argument("urn")
+    for name, help_text in (("bind", "绑定默认口"), ("status", "查询开关"), ("power", "查询功率"),
+                            ("on", "通电"), ("off", "断电"), ("cycle", "断电再通电")):
+        cmd = sub.add_parser(name, aliases=["ensure-on"] if name == "on" else [],
+                             help=help_text, allow_abbrev=False)
+        cmd.add_argument("--plug", action=Once, required=name == "bind", help="list 返回的完整标识")
+        cmd.add_argument("--channel", action=Once, required=name == "bind", help="例如 C2、S1、AC1")
+        if name in ("status", "power"):
+            cmd.add_argument("--all", action="store_true", help="只读查询已绑定设备的全部端口")
+        if name in ("on", "off", "cycle"):
+            cmd.add_argument("--apply", action="store_true", help="执行，省略时只预演")
+            cmd.add_argument("--allow-group", action="store_true", help="明确允许操作整组")
+        if name == "cycle":
+            cmd.add_argument("--seconds", action=Once, type=int, help="确认关断后等待 1 至 60 秒")
+    parser.set_defaults(apply=False, allow_group=False, seconds=None, all=False)
+    args = parser.parse_args(argv)
+    if args.action == "ensure-on":
+        args.action = "on"
+    if args.seconds is None:
+        args.seconds = 5
+    if not 1 <= args.seconds <= 60:
+        parser.error("--seconds must be between 1 and 60")
+    if getattr(args, "plug", None) is not None and not args.channel:
+        parser.error("--plug requires --channel")
+    if args.all and (args.channel is not None or args.plug is not None):
+        parser.error("--all uses the bound device only")
+    return args
+
+
+def menu():
+    require(sys.stdin.isatty(), "menu_requires_terminal")
+    if not CONFIG.is_file():
+        return main(["setup"])
+    print("RDK 米家电源   1 功耗   2 全部端口功耗   3 通电   4 断电   5 断电重启")
+    print("               6 重新绑定   7 端口清单与选口操作")
+    choice = input("选一项，回车退出 ").strip()
+    if choice in ("1", "2", "6"):
+        return main({"1": ["power"], "2": ["power", "--all"], "6": ["setup"]}[choice])
+    if choice == "7":
+        choices = show_list(run(parse(["list"]))["devices"], interactive=True)
+        if not choices:
+            return 0
+        index = input("选端口看具体命令，回车退出 ").strip()
+        if not index:
+            return 0
+        require(index.isdecimal() and 1 <= int(index) <= len(choices), "selection_cancelled")
+        device, item = choices[int(index)-1]
+        print(f"\n{device['name']} [{device['plug']}] / {item['channel']}")
+        commands = {}
+        for i, (action, title) in enumerate(ACTIONS.items(), 1):
+            if action in item["commands"]:
+                command = item["commands"][action]
+                commands[str(i)] = (action, command)
+                print(f"{i}. {title}   python -I -B scripts/rdk_power.py {command}")
+        print("上面的写命令只预演。命令行实际执行需加 --apply。")
+        selection = input("选择操作，回车退出 ").strip()
+        if not selection:
+            return 0
+        require(selection in commands, "selection_cancelled")
+        action, command = commands[selection]
+        if action in ("status", "power"):
+            return main(command.split())
+        args = parse(command.split())
+    elif choice in ("3", "4", "5"):
+        args = parse([{"3": "on", "4": "off", "5": "cycle"}[choice]])
+    else:
+        return 0
+    with exclusive():
+        preview = run(args)
+        display(preview)
+        if not preview["state"].startswith("would_"):
+            return 0
+        if args.action != "on":
+            print("硬断电可能中断写盘。请先确认负载可安全断电。")
+        confirmation = "APPLY GROUP" if preview["shared"] else "APPLY"
+        if input(f"确认设备及影响范围后输入 {confirmation} 执行，其他输入取消 ").strip() != confirmation:
+            print("已取消")
+            return 0
+        args.plug, args.channel = preview["plug"], preview["channel"]
+        args.apply = True
+        display(run(args))
+    return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    sub = parser.add_subparsers(dest="action", required=True)
-    spec = sub.add_parser("spec", help="check a public outlet specification without login",
-                          allow_abbrev=False)
-    spec.add_argument("urn")
-    spec.add_argument("--channel", action=Once)
-    sub.add_parser("list", help="show local outlet labels and handles")
-    for action in ("status", "ensure-on"):
-        cmd = sub.add_parser(action, allow_abbrev=False)
-        cmd.add_argument("--plug", action=Once, required=True, help="exact handle from list")
-        cmd.add_argument("--channel", action=Once, required=True,
-                         help="exact AC label from list, or 'single' for a verified single outlet")
-        cmd.set_defaults(apply=False)
-        if action == "ensure-on":
-            cmd.add_argument("--apply", action="store_true", help="allow one power-on request")
-    args = parser.parse_args(argv)
+    args = parse(argv)
     try:
-        result = run(args)
+        if args.action == "menu":
+            return menu()
+        if args.apply or args.action in ("bind", "setup"):
+            with exclusive():
+                result = run(args)
+        else:
+            result = run(args)
     except PowerError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        if not args.json:
+            help_text = {
+                "install_mijiaAPI_5.0.0": "请在当前虚拟环境运行 python -m pip install mijiaAPI==5.0.0",
+                "login_required": "请在本人终端运行 python -m mijiaAPI login",
+                "no_default_run_setup": "尚未绑定设备，请先运行 setup。",
+                "restore_unconfirmed_check_device_now": "恢复供电未确认，请立即在米家或设备现场核对。不要重复重启。",
+                "off_unconfirmed_restored_on_do_not_repeat": "已恢复为开，但无法确认断电过程。请勿重复重启。",
+                "write_unconfirmed_check_status": "写入结果未确认，请先用 status 复查。",
+            }.get(str(exc))
+            if help_text:
+                print(help_text, file=sys.stderr)
         return 1
-    except (KeyError, TypeError, IndexError, AttributeError, ValueError):
-        print('{"error":"unexpected_spec_or_data"}', file=sys.stderr)
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError, OSError, EOFError):
+        print('{"error":"check_local_config_or_device_data"}', file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False))
-    return 3 if result.get("state") == "would_turn_on" else 0
+    except KeyboardInterrupt:
+        print('{"error":"interrupted_check_status"}', file=sys.stderr)
+        return 130
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        display(result)
+    return 3 if result.get("state", "").startswith("would_") else 0
 
 
 if __name__ == "__main__":

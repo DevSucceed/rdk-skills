@@ -1,4 +1,4 @@
 interface:
-  display_name: "RDK 米家自动通电"
-  short_description: "查验米家插座开关，在 RDK 测试前按需通电并回读确认状态"
-  default_prompt: "使用 $dev-rdk-mijia-power 检查 RDK 的米家供电插座，先只读预演。"
+  display_name: "米家插排与 RDK 电源控制"
+  short_description: "绑定 RDK 供电口，查询功耗，独立通电、断电和断电重启"
+  default_prompt: "使用 $dev-rdk-mijia-power 列出我的米家供电设备和端口，先只读查询。"
