@@ -1,0 +1,137 @@
+"""Never send an empty line (U-Boot may repeat a command)."""
+import re
+import time
+
+RATES = {'x5': 115200, 'x5-module': 921600}
+COMMANDS = {'sd': 'ums 0 mmc 1', 'emmc': 'ums 0 mmc 0', 'nand': 'fastboot 0'}
+BANNER = r'(?m)^U-Boot\s+20[0-9]{2}\.'
+PROMPT = r'(?m)^(?:=>|Hobot>)[ \t]*\Z'
+COUNTDOWN = r'(?m)^(?:Hit any key to stop autoboot[ \t]*:[ \t]*|Hit <SPACE> key to stop autoboot in[ \t]+)[1-9]\d*s?[ \t]*\n?\Z'
+FATAL = r'(?i)kernel panic|unable to mount root|emergency mode|VFS: Cannot open root'
+LOGIN = r'(?m)^(?:[\w.-]+[ \t]+)?login:[ \t]*$'
+
+
+def connect(port, board):
+    import serial
+    from host import ports
+    if port not in ports():
+        raise ValueError('串口未被枚举，请先运行 list 核对。')
+    s = serial.Serial(port=None, baudrate=RATES[board], timeout=0.12, write_timeout=1,
+                      bytesize=8, parity='N', stopbits=1, xonxoff=False, rtscts=False, dsrdtr=False)
+    s.port = port
+    s.rts = s.dtr = False
+    try:
+        s.open()
+    except serial.SerialException as err:
+        raise RuntimeError('串口无法打开，请先检查驱动或关闭占用端口的终端。') from err
+    return s
+
+
+def clean(data):
+    return re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', data.decode('utf-8', errors='replace')).replace('\r', '')
+
+
+def receive(s):
+    return s.read(min(4096, max(1, s.in_waiting)))
+
+
+def listen(s, seconds, boot=False):
+    end = time.monotonic() + seconds
+    size, buf, markers = 0, b'', set()
+    while time.monotonic() < end:
+        block = receive(s)
+        if not block:
+            continue
+        size += len(block)
+        buf = (buf + block)[-16384:]
+        text = clean(buf)
+        for name, pattern in [('uboot', BANNER), ('prompt', PROMPT), ('x5', r'(?i)\bX5\b'),
+                              ('kernel', r'Linux version \d'), ('login', LOGIN), ('fatal', FATAL)]:
+            if re.search(pattern, text):
+                markers.add(name)
+        if boot and ('fatal' in markers or 'login' in markers):
+            break
+    state = 'rx_data' if size else 'quiet'
+    if 'fatal' in markers:
+        state = 'boot_error'
+    elif boot:
+        state = 'login_seen' if 'login' in markers else 'boot_unconfirmed'
+    return {'state': state, 'port': s.port, 'baud': s.baudrate, 'format': '8N1',
+            'rx_bytes': size, 'tx_bytes': 0, 'markers': sorted(markers)}
+
+
+def until(s, pattern, seconds, future=None):
+    end = time.monotonic() + seconds
+    buf = bytearray()
+    while time.monotonic() < end and len(buf) < 131072:
+        if future is not None and future.done():
+            future.result()
+        block = receive(s)
+        if not block:
+            continue
+        buf.extend(block)
+        text = clean(buf)
+        if re.search(r'(?im)^(?:Unknown command|Error:|Failed|No MMC|MMC: no card|.*login:)|Kernel panic', text):
+            raise RuntimeError('串口返回错误或已进入系统，停止发送。')
+        if re.search(pattern, text):
+            return text
+    raise RuntimeError('未识别预期的 U-Boot 输出，停止。请人工检查屏幕和接线。')
+
+
+def send(s, data):
+    if s.write(data) != len(data):
+        raise RuntimeError('串口发送不完整，请人工检查。')
+
+
+def query(s, cmd):
+    send(s, cmd.encode('ascii') + b'\r')
+    reply = until(s, PROMPT, 5)
+    if not re.search(r'(?m)^(?:=>\s*)?' + re.escape(cmd) + r'\s*$', reply):
+        raise RuntimeError('未看到完整的 U-Boot 命令回显，停止。')
+    return reply
+
+
+def enter_mode(s, board, target, seconds, future=None):
+    """Watch a fresh boot. No reboot, erase, flash, or retry."""
+    if target == 'emmc' and board != 'x5-module':
+        raise ValueError('标准 X5 不选择 eMMC。')
+    command = COMMANDS[target]
+    lines = until(s, COUNTDOWN, seconds, future)
+    starts = list(re.finditer(BANNER, lines))
+    current = lines[starts[-1].start():] if starts else ''
+    names = re.findall(r'(?im)^Model:[ \t]*(.*?)[ \t]*$', current)
+    suffix = r'[ _-]+Module' if board == 'x5-module' else ''
+    if len(names) != 1 or not re.fullmatch(r'(?:Horizon|RDK|D-Robotics) X5' + suffix, names[0], re.I):
+        raise RuntimeError('本次启动未确认预期 X5 板型，不中断启动。')
+    send(s, b' ')
+    until(s, PROMPT, 5)
+    if target != 'nand':
+        index = 1 if target == 'sd' else 0
+        listing = query(s, 'mmc list')
+        if not re.search(rf'(?m):\s*{index}(?:\s|$|\()', listing):
+            raise RuntimeError('目标 MMC 编号未列出，保持在 U-Boot。')
+        selected = query(s, f'mmc dev {index}')
+        if re.findall(r'(?im)^mmc(\d+)(?:\(part \d+\))? is current device[ \t]*$', selected) != [str(index)]:
+            raise RuntimeError('目标 MMC 未确认，保持在 U-Boot。')
+        info = query(s, 'mmc info')
+        kinds = re.findall(r'(?im)^(SD|MMC) version\s+\d', info)
+        if [k.upper() for k in kinds] != [('SD' if target == 'sd' else 'MMC')]:
+            raise RuntimeError('介质类型不符或未知，拒绝映射。')
+        if not re.search(r'(?im)^Capacity:\s*[1-9]\d*(?:\.\d+)?\s*[GM]i?B', info):
+            raise RuntimeError('无法确认介质容量，拒绝映射。')
+    send(s, command.encode('ascii') + b'\r')
+    if target == 'nand':
+        return None
+    report = until(s, r'(?im)^UMS:\s*LUN [^\n]*count 0x[0-9a-f]+[ \t]*\n', 10)
+    rows = re.findall(r'(?im)^UMS:\s*LUN 0, dev mmc (\d+), hwpart 0, sector 0x0+, count (0x[0-9a-f]+)[ \t]*$', report)
+    if len(rows) != 1 or rows[0][0] != str(index) or int(rows[0][1], 16) <= 0:
+        raise RuntimeError('UMS 设备或扇区范围不符，不操作磁盘。')
+    return int(rows[0][1], 16) * 512
+
+
+def leave_and_boot(s, seconds):
+    # Called only after Windows has confirmed safe removal.
+    send(s, b'\x03')
+    until(s, PROMPT, 8)
+    send(s, b'reset\r')
+    return listen(s, seconds, boot=True)
